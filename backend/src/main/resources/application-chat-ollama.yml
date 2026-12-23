@@ -1,0 +1,11 @@
+# Chat: Ollama (v1 default)
+spring:
+  ai:
+    model:
+      chat: ollama
+    ollama:
+      chat:
+        options:
+          model: ${OLLAMA_CHAT_MODEL:llama3.2:3b}
+          temperature: 0.1
+          num-ctx: 8192      # Ollama's default context window is too small for RAG prompts

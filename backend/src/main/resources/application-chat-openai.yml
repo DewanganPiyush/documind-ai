@@ -1,0 +1,12 @@
+# Chat: OpenAI (chat-specific connection keys, so OpenAI embeddings can use different ones)
+spring:
+  ai:
+    model:
+      chat: openai
+    openai:
+      chat:
+        base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+        api-key: ${OPENAI_API_KEY:}
+        options:
+          model: ${OPENAI_CHAT_MODEL:}
+          temperature: 0.1

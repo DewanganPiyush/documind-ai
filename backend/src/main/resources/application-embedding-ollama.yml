@@ -1,0 +1,14 @@
+# Embeddings: Ollama (v1 default). nomic-embed-text expects task prefixes; both are part of the embedding profile.
+spring:
+  ai:
+    model:
+      embedding: ollama
+    ollama:
+      embedding:
+        options:
+          model: ${OLLAMA_EMBEDDING_MODEL:nomic-embed-text}
+documind:
+  embedding:
+    model: ${OLLAMA_EMBEDDING_MODEL:nomic-embed-text}
+    document-prefix: "search_document: "
+    query-prefix: "search_query: "

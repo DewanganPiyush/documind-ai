@@ -1,0 +1,17 @@
+# Embeddings: OpenAI, reduced to the schema's 768 dimensions
+spring:
+  ai:
+    model:
+      embedding: openai
+    openai:
+      embedding:
+        base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+        api-key: ${OPENAI_API_KEY:}
+        options:
+          model: ${OPENAI_EMBEDDING_MODEL:}
+          dimensions: ${EMBEDDING_DIMENSIONS:768}
+documind:
+  embedding:
+    model: ${OPENAI_EMBEDDING_MODEL:}
+    document-prefix: ""
+    query-prefix: ""

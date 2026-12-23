@@ -1,0 +1,75 @@
+# Base configuration. Secrets and environment-specific values come from environment variables (see .env.example).
+spring:
+  application:
+    name: documind-backend
+  profiles:
+    # One provider-specific file per selection: application-chat-<provider>.yml / application-embedding-<provider>.*
+    include:
+      - chat-${AI_CHAT_PROVIDER:ollama}
+      - embedding-${AI_EMBEDDING_PROVIDER:ollama}
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/documind}
+    username: ${DB_USERNAME:documind}
+    password: ${DB_PASSWORD:}
+    hikari:
+      connection-timeout: 10000
+      # Half-open sessions cannot keep a transaction undecided for long (docs/architecture.md, §3.6.1)
+      connection-init-sql: SET idle_in_transaction_session_timeout = '${DB_IDLE_IN_TX_TIMEOUT:60s}'
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate          # Flyway owns the schema
+  flyway:
+    enabled: true
+  servlet:
+    multipart:
+      max-file-size: ${UPLOAD_MAX_FILE_SIZE:20MB}
+      max-request-size: ${UPLOAD_MAX_FILE_SIZE:20MB}
+  ai:
+    retry:
+      max-attempts: 3
+      backoff:
+        initial-interval: 2s
+        multiplier: 2
+        max-interval: 10s
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+
+server:
+  port: 8080
+  error:
+    include-stacktrace: never
+    include-message: never
+    include-binding-errors: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics     # explicit allowlist, never "*"
+  endpoint:
+    health:
+      show-details: when-authorized
+      roles: ADMIN
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: false
+
+springdoc:
+  api-docs:
+    enabled: ${SWAGGER_ENABLED:true}
+  swagger-ui:
+    enabled: ${SWAGGER_ENABLED:true}
+    path: /swagger-ui.html
+
+documind:
+  ai:
+    chat-provider: ${AI_CHAT_PROVIDER:ollama}
+    embedding-provider: ${AI_EMBEDDING_PROVIDER:ollama}
+  embedding:
+    dimensions: ${EMBEDDING_DIMENSIONS:768}
+    probe:
+      max-attempts: 3
+      initial-backoff: 2s

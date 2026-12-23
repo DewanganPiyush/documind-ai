@@ -1,0 +1,12 @@
+# Chat: Google Gemini through the dedicated Spring AI Google GenAI integration (requires a -Pgemini build)
+spring:
+  ai:
+    model:
+      chat: google-genai
+    google:
+      genai:
+        api-key: ${GEMINI_API_KEY:}
+        chat:
+          options:
+            model: ${GEMINI_CHAT_MODEL:}
+            temperature: 0.1

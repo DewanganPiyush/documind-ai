@@ -1,0 +1,7 @@
+# Normalise line endings; shell scripts and the Maven wrapper must stay LF for Linux containers.
+* text=auto
+*.sh text eol=lf
+mvnw text eol=lf
+*.cmd text eol=crlf
+*.pdf binary
+*.jar binary

@@ -1,0 +1,12 @@
+# Chat: Groq through its OpenAI-compatible API (chat only; DocuMind never uses Groq for embeddings)
+spring:
+  ai:
+    model:
+      chat: openai
+    openai:
+      chat:
+        base-url: https://api.groq.com/openai
+        api-key: ${GROQ_API_KEY:}
+        options:
+          model: ${GROQ_CHAT_MODEL:}
+          temperature: 0.1
