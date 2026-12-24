@@ -80,6 +80,11 @@ documind:
       expiration: ${JWT_EXPIRATION_MINUTES:60}m
       issuer: documind
       clock-skew: 30s
+  admin:
+    # Optional: set both ADMIN_EMAIL and ADMIN_PASSWORD to seed one ADMIN at startup (never modifies an
+    # existing account). Setting only one fails startup.
+    email: ${ADMIN_EMAIL:}
+    password: ${ADMIN_PASSWORD:}
   ai:
     chat-provider: ${AI_CHAT_PROVIDER:ollama}
     embedding-provider: ${AI_EMBEDDING_PROVIDER:ollama}
