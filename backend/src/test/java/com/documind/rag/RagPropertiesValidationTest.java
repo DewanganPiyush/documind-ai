@@ -37,6 +37,7 @@ class RagPropertiesValidationTest {
                     assertThat(props.chatMaxRetries()).isEqualTo(1);
                     assertThat(props.chatRetryBackoff()).isEqualTo(Duration.ofSeconds(1));
                     assertThat(props.canaryToken()).isEqualTo("CANARY_TEST");
+                    assertThat(props.toString()).doesNotContain("CANARY_TEST");
                 });
     }
 

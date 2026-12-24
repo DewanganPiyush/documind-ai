@@ -104,6 +104,9 @@ documind:
       connect-timeout: ${AI_HTTP_CONNECT_TIMEOUT:10s}
       read-timeout: ${AI_HTTP_READ_TIMEOUT:60s}
       overall-timeout: ${AI_HTTP_OVERALL_TIMEOUT:60s}
+    health:
+      ollama-probe-enabled: ${AI_HEALTH_OLLAMA_PROBE_ENABLED:false}
+      ollama-probe-timeout: ${AI_HEALTH_OLLAMA_PROBE_TIMEOUT:2s}
   embedding:
     dimensions: ${EMBEDDING_DIMENSIONS:768}
     batch-size: ${EMBEDDING_BATCH_SIZE:32}

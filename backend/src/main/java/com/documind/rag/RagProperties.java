@@ -32,4 +32,12 @@ public record RagProperties(
     public boolean isChatRetryBackoffPositive() {
         return chatRetryBackoff == null || (!chatRetryBackoff.isZero() && !chatRetryBackoff.isNegative());
     }
+
+    @Override
+    public String toString() {
+        return "RagProperties[topK=%d, similarityThreshold=%s, maxContextChars=%d, maxHistoryMessages=%d, "
+                .formatted(topK, similarityThreshold, maxContextChars, maxHistoryMessages)
+                + "requireCitations=%s, snippetMaxChars=%d, chatMaxRetries=%d, chatRetryBackoff=%s, canaryToken=***]"
+                .formatted(requireCitations, snippetMaxChars, chatMaxRetries, chatRetryBackoff);
+    }
 }

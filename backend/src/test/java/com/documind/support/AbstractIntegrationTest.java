@@ -16,6 +16,7 @@ import org.springframework.context.annotation.Import;
         "spring.ai.model.chat=none",
         "spring.ai.model.embedding=none",
         "documind.ai.validation.enabled=false",
+        "documind.ai.health.ollama-probe-enabled=false",
         "documind.scheduling.enabled=false",
         "documind.security.jwt.secret=" + AbstractIntegrationTest.TEST_JWT_SECRET,
         "documind.storage.path=${java.io.tmpdir}/documind-test-storage"

@@ -37,6 +37,17 @@ class SecurityConfigIT extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.components").doesNotExist());
     }
 
+    @Test
+    void adminCanViewAiHealthComponentDetails() throws Exception {
+        mvc.perform(get("/actuator/health").with(user("admin").roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.components.ai.status").value("UP"))
+                .andExpect(jsonPath("$.components.ai.details.chatProvider").value("ollama"))
+                .andExpect(jsonPath("$.components.ai.details.embeddingProvider").value("ollama"))
+                .andExpect(jsonPath("$.components.ai.details.probe").value("disabled"))
+                .andExpect(jsonPath("$.components.ai.details.embeddingProfile").isNotEmpty());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"/actuator", "/actuator/env", "/actuator/heapdump", "/actuator/beans",
             "/actuator/configprops", "/actuator/loggers", "/actuator/threaddump", "/actuator/mappings"})
