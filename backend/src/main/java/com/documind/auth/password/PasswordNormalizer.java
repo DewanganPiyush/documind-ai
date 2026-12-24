@@ -2,6 +2,7 @@ package com.documind.auth.password;
 
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
+import java.util.Objects;
 
 /**
  * Unicode normalisation for passwords (docs/api-documentation.md §6.3).
@@ -24,8 +25,14 @@ public final class PasswordNormalizer {
         return rawPassword == null ? null : Normalizer.normalize(rawPassword, Normalizer.Form.NFC);
     }
 
-    /** Number of bytes in UTF-8, the unit BCrypt's 72-byte limit is measured in. */
+    /**
+     * Number of bytes in UTF-8, the unit BCrypt's 72-byte limit is measured in.
+     *
+     * @param password the password to measure; must not be {@code null}
+     * @throws NullPointerException if {@code password} is {@code null}
+     */
     public static int utf8Length(String password) {
+        Objects.requireNonNull(password, "password must not be null");
         return password.getBytes(StandardCharsets.UTF_8).length;
     }
 }

@@ -4,6 +4,7 @@ import jakarta.validation.ConstraintValidator;
 import jakarta.validation.ConstraintValidatorContext;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Checks {@link BcryptSafePassword}. The password is normalised to NFC first, then four rules are evaluated on
@@ -41,10 +42,16 @@ public class BcryptSafePasswordValidator implements ConstraintValidator<BcryptSa
     }
 
     /**
-     * @param rawPassword the password as submitted (not yet normalised)
+     * Validates all four password rules on the NFC-normalised password.
+     *
+     * @param rawPassword the password as submitted (not yet normalised); must not be {@code null}
      * @return the messages of all failed rules, in a fixed order; empty if the password is valid
+     * @throws NullPointerException if {@code rawPassword} is {@code null}; callers must verify presence before
+     *                              calling (for example via {@code @NotNull} in Bean Validation or startup
+     *                              configuration validation in admin seeding)
      */
     public static List<String> violationsOf(String rawPassword) {
+        Objects.requireNonNull(rawPassword, "rawPassword must not be null");
         String password = PasswordNormalizer.normalize(rawPassword);
         List<String> violations = new ArrayList<>();
         // codePointCount, not length(): an emoji is one character for the user but two Java chars

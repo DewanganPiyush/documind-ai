@@ -165,6 +165,40 @@ class AuthControllerIT extends AbstractIntegrationTest {
     }
 
     @Test
+    void missingPasswordDuringRegistrationReturns400AndCreatesNoUser() throws Exception {
+        String email = uniqueEmail();
+
+        mvc.perform(post(REGISTER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonMapper.writeValueAsString(Map.of("fullName", "Missing Pass", "email", email))))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("password"));
+
+        Integer count = jdbc.queryForObject("SELECT count(*) FROM users WHERE email = ?", Integer.class, email);
+        assertThat(count).isZero();
+    }
+
+    @Test
+    void explicitNullPasswordDuringRegistrationReturns400AndCreatesNoUser() throws Exception {
+        String email = uniqueEmail();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("fullName", "Null Pass");
+        body.put("email", email);
+        body.put("password", null);
+
+        register(body)
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("password"));
+
+        Integer count = jdbc.queryForObject("SELECT count(*) FROM users WHERE email = ?", Integer.class, email);
+        assertThat(count).isZero();
+    }
+
+    @Test
     void onlyTheExactPostEndpointIsPublic() throws Exception {
         mvc.perform(get(REGISTER))
                 .andExpect(status().isUnauthorized())

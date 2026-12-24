@@ -5,6 +5,7 @@ import static com.documind.auth.password.BcryptSafePasswordValidator.NO_LETTER;
 import static com.documind.auth.password.BcryptSafePasswordValidator.TOO_LONG;
 import static com.documind.auth.password.BcryptSafePasswordValidator.TOO_SHORT;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validation;
@@ -114,6 +115,21 @@ class BcryptSafePasswordValidatorTest {
     @Test
     void nullIsLeftToNotNull() {
         assertThat(VALIDATOR.validate(new Holder(null))).isEmpty();
+    }
+
+    @Test
+    void violationsOfRejectsNullInput() {
+        assertThatThrownBy(() -> BcryptSafePasswordValidator.violationsOf(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("rawPassword must not be null");
+    }
+
+    @Test
+    void passwordNormalizerNullContractIsExplicit() {
+        assertThat(PasswordNormalizer.normalize(null)).isNull();
+        assertThatThrownBy(() -> PasswordNormalizer.utf8Length(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("password must not be null");
     }
 
     private static List<String> messages(String password) {

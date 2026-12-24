@@ -15,6 +15,7 @@ import com.documind.support.TestUsers;
 import com.documind.support.TestUsers.LoggedInUser;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -290,6 +291,49 @@ class UserControllerIT extends AbstractIntegrationTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.errorCode").value("AUTHENTICATION_REQUIRED"));
+    }
+
+    @Test
+    void missingNewPasswordReturns400AndLeavesDatabaseAndTokenUnchanged() throws Exception {
+        LoggedInUser user = testUsers.registerAndLogin();
+        String originalHash = (String) userState(user.id()).get("password_hash");
+
+        mvc.perform(put(PASSWORD_ENDPOINT)
+                        .header("Authorization", user.bearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonMapper.writeValueAsString(Map.of("currentPassword", TestUsers.PASSWORD))))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("newPassword"));
+
+        Map<String, Object> after = userState(user.id());
+        assertThat(after.get("password_hash")).isEqualTo(originalHash);
+        assertThat(after.get("token_version")).isEqualTo(0);
+        mvc.perform(get(ME).header("Authorization", user.bearer())).andExpect(status().isOk());
+    }
+
+    @Test
+    void explicitNullNewPasswordReturns400AndLeavesDatabaseAndTokenUnchanged() throws Exception {
+        LoggedInUser user = testUsers.registerAndLogin();
+        String originalHash = (String) userState(user.id()).get("password_hash");
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("currentPassword", TestUsers.PASSWORD);
+        body.put("newPassword", null);
+
+        mvc.perform(put(PASSWORD_ENDPOINT)
+                        .header("Authorization", user.bearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("newPassword"));
+
+        Map<String, Object> after = userState(user.id());
+        assertThat(after.get("password_hash")).isEqualTo(originalHash);
+        assertThat(after.get("token_version")).isEqualTo(0);
+        mvc.perform(get(ME).header("Authorization", user.bearer())).andExpect(status().isOk());
     }
 
     // --- helpers ----------------------------------------------------------------------------------------------
