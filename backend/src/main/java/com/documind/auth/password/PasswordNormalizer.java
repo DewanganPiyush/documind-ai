@@ -1,0 +1,28 @@
+package com.documind.auth.password;
+
+import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
+
+/**
+ * Unicode normalisation for passwords (docs/api-documentation.md §6.3).
+ *
+ * <p>Why: {@code é} can be typed as one code point (U+00E9) or as {@code e} + a combining accent (U+0065 U+0301),
+ * depending on the keyboard and operating system. Both look identical but are different bytes, so without
+ * normalisation the same password would produce different BCrypt hashes. Every password is converted to NFC
+ * before it is validated, hashed or compared: at registration, at login and on password change.
+ */
+public final class PasswordNormalizer {
+
+    private PasswordNormalizer() {
+    }
+
+    /** @return the NFC form, or {@code null} for {@code null} input */
+    public static String normalize(String rawPassword) {
+        return rawPassword == null ? null : Normalizer.normalize(rawPassword, Normalizer.Form.NFC);
+    }
+
+    /** Number of bytes in UTF-8, the unit BCrypt's 72-byte limit is measured in. */
+    public static int utf8Length(String password) {
+        return password.getBytes(StandardCharsets.UTF_8).length;
+    }
+}

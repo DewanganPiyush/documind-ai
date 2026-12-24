@@ -1,21 +1,25 @@
 package com.documind.common.config;
 
+import com.documind.auth.AuthEndpoints;
+import com.documind.common.security.ProblemDetailAccessDeniedHandler;
+import com.documind.common.security.ProblemDetailAuthenticationEntryPoint;
+import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
 import org.springframework.security.web.header.writers.StaticHeadersWriter;
 
 /**
  * Baseline security (Phase 2): stateless, Actuator allowlist with deny-by-default, CSP and security headers.
- * JWT authentication is added in Phase 3a. See docs/architecture.md, §2.5.2 and §2.5.3.
+ * Phase 3a: every security error is a {@code ProblemDetail} (401 via {@link ProblemDetailAuthenticationEntryPoint},
+ * 403 via {@link ProblemDetailAccessDeniedHandler}). JWT authentication follows in the next steps.
+ * See docs/architecture.md, §2.5.2 and §2.5.3.
  */
 @Configuration(proxyBeanMethods = false)
 public class SecurityConfig {
@@ -54,7 +58,9 @@ public class SecurityConfig {
     /** Everything else: the REST API and Actuator. */
     @Bean
     @Order(2)
-    SecurityFilterChain apiSecurityFilterChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain apiSecurityFilterChain(HttpSecurity http,
+            ProblemDetailAuthenticationEntryPoint authenticationEntryPoint,
+            ProblemDetailAccessDeniedHandler accessDeniedHandler) throws Exception {
         http.csrf(AbstractHttpConfigurer::disable)               // stateless bearer tokens, no cookies
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
@@ -66,15 +72,22 @@ public class SecurityConfig {
                         .frameOptions(f -> f.deny())
                         .addHeaderWriter(new StaticHeadersWriter("Permissions-Policy", PERMISSIONS_POLICY)))
                 .authorizeHttpRequests(auth -> auth
+                        // The container's ERROR dispatch to /error must not be blocked, otherwise an unexpected
+                        // error of an anonymous request would turn into a misleading 401. Matching by dispatcher
+                        // type (not by path) keeps a normal REQUEST to /error protected like any other path.
+                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         // Actuator: explicit allowlist, independent of the exposure configuration
                         .requestMatchers("/actuator/health", "/actuator/health/liveness",
                                 "/actuator/health/readiness").permitAll()
                         .requestMatchers("/actuator/info", "/actuator/metrics", "/actuator/metrics/**")
                                 .hasRole("ADMIN")
                         .requestMatchers("/actuator", "/actuator/**").denyAll()
-                        .requestMatchers("/error").permitAll()
+                        // Exactly POST /api/v1/auth/register and POST /api/v1/auth/login (method and path)
+                        .requestMatchers(AuthEndpoints.REGISTER, AuthEndpoints.LOGIN).permitAll()
                         .anyRequest().authenticated())
-                .exceptionHandling(e -> e.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)));
+                .exceptionHandling(e -> e
+                        .authenticationEntryPoint(authenticationEntryPoint)
+                        .accessDeniedHandler(accessDeniedHandler));
         return http.build();
     }
 }

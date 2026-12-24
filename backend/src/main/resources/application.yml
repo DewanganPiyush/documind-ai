@@ -34,13 +34,21 @@ spring:
         max-interval: 10s
     ollama:
       base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+  web:
+    error:
+      # Boot 4 name of the former server.error.* keys. Our ProblemDetailErrorController replaces Boot's default
+      # /error handler (and never exposes these details anyway); kept as defence in depth.
+      include-stacktrace: never
+      include-message: never
+      include-binding-errors: never
 
 server:
   port: 8080
-  error:
-    include-stacktrace: never
-    include-message: never
-    include-binding-errors: never
+
+logging:
+  pattern:
+    # Adds the request's traceId (set by TraceIdFilter) to every log line, e.g. "[8f2c1a9e4b7d0a13] ".
+    correlation: "[%X{traceId:-}] "
 
 management:
   endpoints:

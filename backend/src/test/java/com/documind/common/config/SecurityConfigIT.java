@@ -71,6 +71,21 @@ class SecurityConfigIT extends AbstractIntegrationTest {
     }
 
     @Test
+    void errorPathIsNotPublicForNormalRequests() throws Exception {
+        // Only the container's ERROR dispatch may reach /error anonymously; a normal request needs authentication.
+        mvc.perform(get("/error"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("AUTHENTICATION_REQUIRED"));
+    }
+
+    @Test
+    void directRequestToErrorPathByAnAuthenticatedUserIsNotFound() throws Exception {
+        mvc.perform(get("/error").with(user("user").roles("USER")))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("NOT_FOUND"));
+    }
+
+    @Test
     void apiResponsesCarryTheStrictCspAndSecurityHeaders() throws Exception {
         mvc.perform(get("/actuator/health"))
                 .andExpect(header().string("Content-Security-Policy", SecurityConfig.API_CSP))
