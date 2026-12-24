@@ -2,6 +2,10 @@ package com.documind.ingestion;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.documind.document.Document;
 import com.documind.document.DocumentRepository;
@@ -21,6 +25,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -40,6 +45,8 @@ import java.util.stream.Stream;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.encryption.AccessPermission;
+import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.junit.jupiter.api.AfterAll;
@@ -56,6 +63,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.ResourceAccessException;
 
 /**
  * End-to-end PostgreSQL 17 + pgvector tests for async processing, conditional claims, leases, heartbeats,
@@ -432,17 +440,189 @@ class DocumentProcessingIT extends AbstractIntegrationTest {
         assertThat(stored.getFirst().content()).isEqualTo("Replacement chunk");
     }
 
+    @Test
+    void expiredWorkerCannotDeleteOrReplaceChunksProducedByNewerAttempt() {
+        // Case 1: Newer attempt has COMPLETED with 2 distinct chunks.
+        Document doc = createStoredDocument(List.of("Ownership fencing document."));
+        UUID attemptA = UUID.randomUUID();
+        attemptRepository.claim(doc.getId(), attemptA, "worker-a", Duration.ofSeconds(30)).orElseThrow();
+        jdbc.update("UPDATE documents SET lease_expires_at = now() - interval '1 second' WHERE id = ?", doc.getId());
+
+        // Deterministically recover without racing the async executor.
+        List<DocumentAttemptRepository.RecoveredDocument> recovered = attemptRepository.recoverExpiredLeases(
+                processingProperties.maxAttempts(), ProcessingRecoveryJob.EXHAUSTED_FAILURE_REASON);
+        assertThat(recovered).extracting(DocumentAttemptRepository.RecoveredDocument::documentId)
+                .contains(doc.getId());
+
+        UUID attemptB = UUID.randomUUID();
+        attemptRepository.claim(doc.getId(), attemptB, "worker-b", Duration.ofMinutes(5)).orElseThrow();
+        processingService.completeAtomically(
+                doc.getId(), attemptB, 1,
+                List.of(
+                        new TextChunk(0, "Worker B chunk 0", 1, 1, "Worker B chunk 0".length()),
+                        new TextChunk(1, "Worker B chunk 1", 1, 1, "Worker B chunk 1".length())),
+                List.of(unitVector(0.4f), unitVector(0.5f)),
+                activeProfile.id());
+
+        // Stale Worker A attempts to delete/replace Worker B's chunks.
+        assertThatThrownBy(() -> processingService.completeAtomically(
+                doc.getId(), attemptA, 1,
+                List.of(new TextChunk(0, "Stale Worker A chunk", 1, 1, "Stale Worker A chunk".length())),
+                List.of(unitVector(0.9f)),
+                activeProfile.id()))
+                .isInstanceOf(LeaseLostException.class);
+
+        Document afterCompleted = documents.findByIdAndUserId(doc.getId(), owner.getId()).orElseThrow();
+        assertThat(afterCompleted.getStatus()).isEqualTo(DocumentStatus.COMPLETED);
+        assertThat(afterCompleted.getProcessingAttemptId()).isEqualTo(attemptB);
+        List<ChunkRepository.StoredChunk> storedCompleted =
+                chunkRepository.findByDocumentIdOrderByChunkIndex(doc.getId());
+        assertThat(storedCompleted).extracting(ChunkRepository.StoredChunk::content)
+                .containsExactly("Worker B chunk 0", "Worker B chunk 1");
+
+        // Case 2: Newer attempt C is actively PROCESSING and already holds chunks.
+        Document activeDoc = createStoredDocument(List.of("Active worker fencing document."));
+        UUID staleAttempt = UUID.randomUUID();
+        UUID attemptC = UUID.randomUUID();
+        attemptRepository.claim(activeDoc.getId(), attemptC, "worker-c", Duration.ofMinutes(5)).orElseThrow();
+        chunkRepository.saveAll(activeDoc.getId(),
+                List.of(new TextChunk(0, "Worker C active chunk", 1, 1, "Worker C active chunk".length())),
+                List.of(unitVector(0.6f)));
+
+        assertThatThrownBy(() -> processingService.completeAtomically(
+                activeDoc.getId(), staleAttempt, 1,
+                List.of(new TextChunk(0, "Superseded chunk", 1, 1, "Superseded chunk".length())),
+                List.of(unitVector(0.8f)),
+                activeProfile.id()))
+                .isInstanceOf(LeaseLostException.class);
+
+        Document afterActive = documents.findByIdAndUserId(activeDoc.getId(), owner.getId()).orElseThrow();
+        assertThat(afterActive.getStatus()).isEqualTo(DocumentStatus.PROCESSING);
+        assertThat(afterActive.getProcessingAttemptId()).isEqualTo(attemptC);
+        List<ChunkRepository.StoredChunk> storedActive =
+                chunkRepository.findByDocumentIdOrderByChunkIndex(activeDoc.getId());
+        assertThat(storedActive).extracting(ChunkRepository.StoredChunk::content)
+                .containsExactly("Worker C active chunk");
+    }
+
+    @Test
+    void permanentFailuresMarkFailedImmediatelyWithoutRequeue() throws Exception {
+        Document corrupt = createRawStoredDocument(
+                "%PDF-1.7\ncorrupted body without xref or trailer\n".getBytes(StandardCharsets.UTF_8));
+        processingService.processDocument(corrupt.getId());
+        Document corruptAfter = documents.findByIdAndUserId(corrupt.getId(), owner.getId()).orElseThrow();
+        assertThat(corruptAfter.getStatus()).isEqualTo(DocumentStatus.FAILED);
+        assertThat(corruptAfter.getProcessingAttemptCount()).isEqualTo(1);
+        assertThat(corruptAfter.getLeaseExpiresAt()).isNull();
+        assertThat(corruptAfter.getFailureReason())
+                .isEqualTo("The uploaded PDF file could not be read or appears corrupted.");
+        assertThat(chunkRepository.countByDocumentId(corrupt.getId())).isZero();
+
+        Document encrypted = createRawStoredDocument(buildEncryptedPdf("Restricted text", "owner-pw", "user-pw"));
+        processingService.processDocument(encrypted.getId());
+        Document encryptedAfter = documents.findByIdAndUserId(encrypted.getId(), owner.getId()).orElseThrow();
+        assertThat(encryptedAfter.getStatus()).isEqualTo(DocumentStatus.FAILED);
+        assertThat(encryptedAfter.getProcessingAttemptCount()).isEqualTo(1);
+        assertThat(encryptedAfter.getLeaseExpiresAt()).isNull();
+        assertThat(encryptedAfter.getFailureReason())
+                .isEqualTo("Password-protected or extraction-restricted PDFs are not supported.");
+        assertThat(chunkRepository.countByDocumentId(encrypted.getId())).isZero();
+
+        Document blank = createRawStoredDocument(buildBlankPdf());
+        processingService.processDocument(blank.getId());
+        Document blankAfter = documents.findByIdAndUserId(blank.getId(), owner.getId()).orElseThrow();
+        assertThat(blankAfter.getStatus()).isEqualTo(DocumentStatus.FAILED);
+        assertThat(blankAfter.getProcessingAttemptCount()).isEqualTo(1);
+        assertThat(blankAfter.getLeaseExpiresAt()).isNull();
+        assertThat(blankAfter.getFailureReason()).contains("No extractable text");
+        assertThat(chunkRepository.countByDocumentId(blank.getId())).isZero();
+    }
+
+    @Test
+    void retryableFailuresRequeueUpToMaxAttemptsThenFailAndSucceedWithoutDuplicateChunks() {
+        EmbeddingService failingEmbeddings = mock(EmbeddingService.class);
+        when(failingEmbeddings.activeProfile()).thenReturn(activeProfile);
+        when(failingEmbeddings.embedDocuments(anyList(), any()))
+                .thenThrow(new ResourceAccessException("provider temporarily down"));
+
+        DocumentProcessingService failingService = new DocumentProcessingService(
+                attemptRepository, pdfTextExtractor, textChunker, failingEmbeddings, chunkRepository,
+                processingProperties, transactionManager, meterRegistry, Clock.systemUTC(), "retry-worker");
+
+        // Exhaustion across maxAttempts (3)
+        Document exhaustedDoc = createStoredDocument(List.of("Transient failure exhaustion test."));
+        failingService.processDocument(exhaustedDoc.getId());
+        Document after1 = documents.findByIdAndUserId(exhaustedDoc.getId(), owner.getId()).orElseThrow();
+        assertThat(after1.getStatus()).isEqualTo(DocumentStatus.UPLOADED);
+        assertThat(after1.getProcessingAttemptCount()).isEqualTo(1);
+        assertThat(after1.getFailureReason()).isNull();
+        assertThat(after1.getProcessingAttemptId()).isNull();
+        assertThat(after1.getLeaseExpiresAt()).isNull();
+        assertThat(chunkRepository.countByDocumentId(exhaustedDoc.getId())).isZero();
+
+        failingService.processDocument(exhaustedDoc.getId());
+        Document after2 = documents.findByIdAndUserId(exhaustedDoc.getId(), owner.getId()).orElseThrow();
+        assertThat(after2.getStatus()).isEqualTo(DocumentStatus.UPLOADED);
+        assertThat(after2.getProcessingAttemptCount()).isEqualTo(2);
+        assertThat(after2.getFailureReason()).isNull();
+        assertThat(after2.getProcessingAttemptId()).isNull();
+        assertThat(after2.getLeaseExpiresAt()).isNull();
+        assertThat(chunkRepository.countByDocumentId(exhaustedDoc.getId())).isZero();
+
+        failingService.processDocument(exhaustedDoc.getId());
+        Document after3 = documents.findByIdAndUserId(exhaustedDoc.getId(), owner.getId()).orElseThrow();
+        assertThat(after3.getStatus()).isEqualTo(DocumentStatus.FAILED);
+        assertThat(after3.getProcessingAttemptCount()).isEqualTo(processingProperties.maxAttempts());
+        assertThat(after3.getFailureReason()).isEqualTo(DocumentProcessingService.REASON_AI_UNAVAILABLE);
+        assertThat(after3.getLeaseExpiresAt()).isNull();
+        assertThat(chunkRepository.countByDocumentId(exhaustedDoc.getId())).isZero();
+
+        // Recovery success on attempt 2 without duplicate chunk records
+        Document recoveringDoc = createStoredDocument(List.of("Recovering document content for retry test."));
+        failingService.processDocument(recoveringDoc.getId());
+        Document requeued = documents.findByIdAndUserId(recoveringDoc.getId(), owner.getId()).orElseThrow();
+        assertThat(requeued.getStatus()).isEqualTo(DocumentStatus.UPLOADED);
+        assertThat(requeued.getProcessingAttemptCount()).isEqualTo(1);
+
+        processingService.processDocument(recoveringDoc.getId());
+        Document completed = documents.findByIdAndUserId(recoveringDoc.getId(), owner.getId()).orElseThrow();
+        assertThat(completed.getStatus()).isEqualTo(DocumentStatus.COMPLETED);
+        assertThat(completed.getProcessingAttemptCount()).isEqualTo(2);
+        List<ChunkRepository.StoredChunk> stored =
+                chunkRepository.findByDocumentIdOrderByChunkIndex(recoveringDoc.getId());
+        assertThat(stored).hasSize(completed.getChunkCount());
+        assertThat(stored.stream().map(ChunkRepository.StoredChunk::chunkIndex).distinct().count())
+                .isEqualTo(stored.size());
+
+        // Fencing: expired lease cannot call failOrRequeueForRetry
+        Document fencedDoc = createStoredDocument(List.of("Fenced retryable failure test."));
+        UUID expiredAttempt = UUID.randomUUID();
+        attemptRepository.claim(fencedDoc.getId(), expiredAttempt, "worker-exp", Duration.ofSeconds(30)).orElseThrow();
+        jdbc.update("UPDATE documents SET lease_expires_at = now() - interval '1 second' WHERE id = ?",
+                fencedDoc.getId());
+
+        Optional<DocumentStatus> fencedOutcome = attemptRepository.failOrRequeueForRetry(
+                fencedDoc.getId(), expiredAttempt, processingProperties.maxAttempts(), "stale retryable");
+        assertThat(fencedOutcome).isEmpty();
+        Document stillProcessing = documents.findByIdAndUserId(fencedDoc.getId(), owner.getId()).orElseThrow();
+        assertThat(stillProcessing.getStatus()).isEqualTo(DocumentStatus.PROCESSING);
+        assertThat(stillProcessing.getFailureReason()).isNull();
+    }
+
     private Document createStoredDocument(List<String> pages) {
         try {
-            byte[] pdf = buildPdf(pages);
-            StagedUpload staged = fileStorage.stagePdf(new ByteArrayInputStream(pdf), 20L * 1024 * 1024);
-            String storageKey = fileStorage.promote(staged);
-            return documents.saveAndFlush(Document.newUploaded(
-                    owner.getId(), "sample.pdf", storageKey, "application/pdf",
-                    staged.sizeBytes(), staged.sha256Hex()));
+            return createRawStoredDocument(buildPdf(pages));
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
+    }
+
+    private Document createRawStoredDocument(byte[] bytes) {
+        StagedUpload staged = fileStorage.stagePdf(new ByteArrayInputStream(bytes), 20L * 1024 * 1024);
+        String storageKey = fileStorage.promote(staged);
+        return documents.saveAndFlush(Document.newUploaded(
+                owner.getId(), "sample.pdf", storageKey, "application/pdf",
+                staged.sizeBytes(), staged.sha256Hex()));
     }
 
     private Document awaitTerminal(UUID docId) throws InterruptedException {
@@ -472,6 +652,33 @@ class DocumentProcessingIT extends AbstractIntegrationTest {
                     content.endText();
                 }
             }
+            doc.save(out);
+            return out.toByteArray();
+        }
+    }
+
+    private static byte[] buildBlankPdf() throws IOException {
+        try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            doc.addPage(new PDPage());
+            doc.save(out);
+            return out.toByteArray();
+        }
+    }
+
+    private static byte[] buildEncryptedPdf(String text, String ownerPassword, String userPassword)
+            throws IOException {
+        try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            PDType1Font font = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
+            PDPage page = new PDPage();
+            doc.addPage(page);
+            try (PDPageContentStream content = new PDPageContentStream(doc, page)) {
+                content.beginText();
+                content.setFont(font, 12);
+                content.newLineAtOffset(50, 700);
+                content.showText(text);
+                content.endText();
+            }
+            doc.protect(new StandardProtectionPolicy(ownerPassword, userPassword, new AccessPermission()));
             doc.save(out);
             return out.toByteArray();
         }

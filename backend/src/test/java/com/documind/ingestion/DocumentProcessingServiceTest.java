@@ -14,7 +14,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.documind.document.DocumentStatus;
 import com.documind.ingestion.DocumentAttemptRepository.ClaimedDocument;
+import com.documind.ingestion.DocumentProcessingService.FailureKind;
 import com.documind.rag.ActiveEmbeddingProfile;
 import com.documind.rag.EmbeddingDimensionMismatchException;
 import com.documind.rag.EmbeddingProfile;
@@ -35,7 +37,12 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.ai.retry.TransientAiException;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.TransientDataAccessResourceException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.web.client.ResourceAccessException;
 
@@ -144,28 +151,117 @@ class DocumentProcessingServiceTest {
     }
 
     @Test
-    void embeddingTimeoutAndTransientErrorsMapToSafeAiUnavailableMessage() {
+    void embeddingTimeoutAndTransientErrorsRequeueForRetryWithSafeAiUnavailableMessage() {
         when(attemptRepo.claim(eq(DOC_ID), any(), anyString(), any())).thenReturn(Optional.of(claimed()));
         when(extractor.extract(anyString(), any()))
                 .thenReturn(new ExtractedDocument(1, List.of(new ExtractedPage(1, "text"))));
         when(chunker.chunk(any())).thenReturn(List.of(new TextChunk(0, "text", 1, 1, 4)));
         when(embeddingService.embedDocuments(anyList(), any()))
                 .thenThrow(new ResourceAccessException("timed out", new HttpTimeoutException("PT60S")));
-        when(attemptRepo.fail(eq(DOC_ID), any(), eq(DocumentProcessingService.REASON_AI_UNAVAILABLE)))
-                .thenReturn(true);
+        when(attemptRepo.failOrRequeueForRetry(
+                eq(DOC_ID), any(), eq(3), eq(DocumentProcessingService.REASON_AI_UNAVAILABLE)))
+                .thenReturn(Optional.of(DocumentStatus.UPLOADED));
 
         service.processDocument(DOC_ID);
 
-        verify(attemptRepo).fail(eq(DOC_ID), any(), eq(DocumentProcessingService.REASON_AI_UNAVAILABLE));
+        verify(attemptRepo).failOrRequeueForRetry(
+                eq(DOC_ID), any(), eq(3), eq(DocumentProcessingService.REASON_AI_UNAVAILABLE));
+        verify(attemptRepo, never()).fail(any(), any(), anyString());
         verify(attemptRepo, never()).complete(any(), any(), anyInt(), anyInt(), anyLong());
         verifyNoInteractions(chunkRepo);
+        assertThat(meters.counter("documind.processing.retry_requeued").count()).isEqualTo(1.0);
+        assertThat(meters.counter("documind.processing.failed").count()).isZero();
+    }
 
-        assertThat(DocumentProcessingService.classifyFailure(new TransientAiException("503")))
-                .isEqualTo(DocumentProcessingService.REASON_AI_UNAVAILABLE);
-        assertThat(DocumentProcessingService.classifyFailure(new NonTransientAiException("401")))
-                .isEqualTo(DocumentProcessingService.REASON_AI_REQUEST_REJECTED);
-        assertThat(DocumentProcessingService.classifyFailure(new EmbeddingDimensionMismatchException("bad")))
-                .isEqualTo(DocumentProcessingService.REASON_EMBEDDING_VALIDATION_FAILED);
+    @Test
+    void classifiesPermanentAndRetryableFailuresExplicitly() {
+        // Permanent failures
+        assertThat(DocumentProcessingService.classify(PdfExtractionException.corruptOrInvalid(null)).kind())
+                .isEqualTo(FailureKind.PERMANENT);
+        assertThat(DocumentProcessingService.classify(PdfExtractionException.encrypted(null)).kind())
+                .isEqualTo(FailureKind.PERMANENT);
+        assertThat(DocumentProcessingService.classify(PdfExtractionException.noExtractableText()).kind())
+                .isEqualTo(FailureKind.PERMANENT);
+        assertThat(DocumentProcessingService.classify(PdfExtractionException.fileMissing(null)).kind())
+                .isEqualTo(FailureKind.PERMANENT);
+        assertThat(DocumentProcessingService.classify(PdfExtractionException.tooManyPages(500)).kind())
+                .isEqualTo(FailureKind.PERMANENT);
+        assertThat(DocumentProcessingService.classify(new EmbeddingDimensionMismatchException("bad")))
+                .satisfies(c -> {
+                    assertThat(c.kind()).isEqualTo(FailureKind.PERMANENT);
+                    assertThat(c.userSafeMessage())
+                            .isEqualTo(DocumentProcessingService.REASON_EMBEDDING_VALIDATION_FAILED);
+                });
+        assertThat(DocumentProcessingService.classify(new NonTransientAiException("401")))
+                .satisfies(c -> {
+                    assertThat(c.kind()).isEqualTo(FailureKind.PERMANENT);
+                    assertThat(c.userSafeMessage()).isEqualTo(DocumentProcessingService.REASON_AI_REQUEST_REJECTED);
+                });
+        assertThat(DocumentProcessingService.classify(new DataIntegrityViolationException("constraint")).kind())
+                .isEqualTo(FailureKind.PERMANENT);
+        assertThat(DocumentProcessingService.classify(new IllegalStateException("unexpected")).kind())
+                .isEqualTo(FailureKind.PERMANENT);
+
+        // Retryable failures
+        assertThat(DocumentProcessingService.classify(new TransientAiException("503")))
+                .satisfies(c -> {
+                    assertThat(c.kind()).isEqualTo(FailureKind.RETRYABLE);
+                    assertThat(c.userSafeMessage()).isEqualTo(DocumentProcessingService.REASON_AI_UNAVAILABLE);
+                });
+        assertThat(DocumentProcessingService.classify(new ResourceAccessException("io")).kind())
+                .isEqualTo(FailureKind.RETRYABLE);
+        assertThat(DocumentProcessingService.classify(new DataAccessResourceFailureException("db down")))
+                .satisfies(c -> {
+                    assertThat(c.kind()).isEqualTo(FailureKind.RETRYABLE);
+                    assertThat(c.userSafeMessage())
+                            .isEqualTo(DocumentProcessingService.REASON_TEMPORARY_INFRASTRUCTURE_ERROR);
+                });
+        assertThat(DocumentProcessingService.classify(new TransientDataAccessResourceException("deadlock")).kind())
+                .isEqualTo(FailureKind.RETRYABLE);
+        assertThat(DocumentProcessingService.classify(new CannotCreateTransactionException("pool")).kind())
+                .isEqualTo(FailureKind.RETRYABLE);
+        assertThat(DocumentProcessingService.classify(new TransactionSystemException("commit")).kind())
+                .isEqualTo(FailureKind.RETRYABLE);
+        assertThat(DocumentProcessingService.classify(PdfExtractionException.storageError(null)).kind())
+                .isEqualTo(FailureKind.RETRYABLE);
+        assertThat(DocumentProcessingService.classify(new DocumentProcessingService.ProcessingTimeoutException()))
+                .satisfies(c -> {
+                    assertThat(c.kind()).isEqualTo(FailureKind.RETRYABLE);
+                    assertThat(c.userSafeMessage()).isEqualTo(DocumentProcessingService.REASON_PROCESSING_TIMEOUT);
+                });
+    }
+
+    @Test
+    void retryableFailureTracksExhaustedAndLeaseLostOutcomes() {
+        when(attemptRepo.claim(eq(DOC_ID), any(), anyString(), any())).thenReturn(Optional.of(claimed()));
+        when(extractor.extract(anyString(), any())).thenThrow(PdfExtractionException.storageError(null));
+
+        // Exhausted maxAttempts -> FAILED
+        when(attemptRepo.failOrRequeueForRetry(eq(DOC_ID), any(), eq(3), anyString()))
+                .thenReturn(Optional.of(DocumentStatus.FAILED));
+        service.processDocument(DOC_ID);
+        assertThat(meters.counter("documind.processing.failed").count()).isEqualTo(1.0);
+        assertThat(meters.counter("documind.processing.retry_requeued").count()).isZero();
+        assertThat(meters.counter("documind.processing.lease_lost").count()).isZero();
+
+        // Superseded / expired lease -> lease_lost
+        when(attemptRepo.failOrRequeueForRetry(eq(DOC_ID), any(), eq(3), anyString()))
+                .thenReturn(Optional.empty());
+        service.processDocument(DOC_ID);
+        assertThat(meters.counter("documind.processing.failed").count()).isEqualTo(1.0);
+        assertThat(meters.counter("documind.processing.lease_lost").count()).isEqualTo(1.0);
+    }
+
+    @Test
+    void permanentFailureCallsFailDirectlyAndNeverRequeues() {
+        when(attemptRepo.claim(eq(DOC_ID), any(), anyString(), any())).thenReturn(Optional.of(claimed()));
+        when(extractor.extract(anyString(), any())).thenThrow(PdfExtractionException.corruptOrInvalid(null));
+        when(attemptRepo.fail(eq(DOC_ID), any(), anyString())).thenReturn(true);
+
+        service.processDocument(DOC_ID);
+
+        verify(attemptRepo).fail(eq(DOC_ID), any(), anyString());
+        verify(attemptRepo, never()).failOrRequeueForRetry(any(), any(), anyInt(), anyString());
     }
 
     @Test
@@ -183,6 +279,7 @@ class DocumentProcessingServiceTest {
 
         verify(attemptRepo, never()).complete(any(), any(), anyInt(), anyInt(), anyLong());
         verify(attemptRepo, never()).fail(any(), any(), anyString());
+        verify(attemptRepo, never()).failOrRequeueForRetry(any(), any(), anyInt(), anyString());
         verifyNoInteractions(embeddingService, chunkRepo);
         assertThat(meters.counter("documind.processing.lease_lost").count()).isEqualTo(1.0);
     }
@@ -201,23 +298,28 @@ class DocumentProcessingServiceTest {
 
         verifyNoInteractions(chunkRepo);
         verify(attemptRepo, never()).fail(any(), any(), anyString());
+        verify(attemptRepo, never()).failOrRequeueForRetry(any(), any(), anyInt(), anyString());
         assertThat(meters.counter("documind.processing.lease_lost").count()).isEqualTo(1.0);
     }
 
     @Test
-    void hardMaxDurationExceededFailsSafely() {
+    void hardMaxDurationExceededRequeuesSafely() {
         when(attemptRepo.claim(eq(DOC_ID), any(), anyString(), any())).thenReturn(Optional.of(claimed()));
         when(extractor.extract(anyString(), any())).thenAnswer(inv -> {
             clock.advance(Duration.ofMinutes(31));
             return new ExtractedDocument(1, List.of(new ExtractedPage(1, "text")));
         });
-        when(attemptRepo.fail(eq(DOC_ID), any(), eq(DocumentProcessingService.REASON_PROCESSING_TIMEOUT)))
-                .thenReturn(true);
+        when(attemptRepo.failOrRequeueForRetry(
+                eq(DOC_ID), any(), eq(3), eq(DocumentProcessingService.REASON_PROCESSING_TIMEOUT)))
+                .thenReturn(Optional.of(DocumentStatus.UPLOADED));
 
         service.processDocument(DOC_ID);
 
-        verify(attemptRepo).fail(eq(DOC_ID), any(), eq(DocumentProcessingService.REASON_PROCESSING_TIMEOUT));
+        verify(attemptRepo).failOrRequeueForRetry(
+                eq(DOC_ID), any(), eq(3), eq(DocumentProcessingService.REASON_PROCESSING_TIMEOUT));
+        verify(attemptRepo, never()).fail(any(), any(), anyString());
         verifyNoInteractions(chunker, embeddingService, chunkRepo);
+        assertThat(meters.counter("documind.processing.retry_requeued").count()).isEqualTo(1.0);
     }
 
     @Test

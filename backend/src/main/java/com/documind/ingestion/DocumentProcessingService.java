@@ -1,5 +1,6 @@
 package com.documind.ingestion;
 
+import com.documind.document.DocumentStatus;
 import com.documind.ingestion.DocumentAttemptRepository.ClaimedDocument;
 import com.documind.rag.EmbeddingDimensionMismatchException;
 import com.documind.rag.EmbeddingService;
@@ -23,8 +24,13 @@ import org.slf4j.MDC;
 import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.ai.retry.TransientAiException;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.NonTransientDataAccessException;
+import org.springframework.dao.TransientDataAccessException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.ResourceAccessException;
 
@@ -51,6 +57,8 @@ public class DocumentProcessingService {
             "AI provider rejected the embedding request. Please check provider configuration.";
     static final String REASON_AI_UNAVAILABLE =
             "AI provider unavailable, please retry.";
+    static final String REASON_TEMPORARY_INFRASTRUCTURE_ERROR =
+            "Temporary system error during document processing. Please retry.";
     static final String REASON_UNEXPECTED_FAILURE =
             "Document processing failed unexpectedly. Please retry.";
 
@@ -165,10 +173,15 @@ public class DocumentProcessingService {
             log.warn("Aborting processing for document {} (attempt {}): lease lost", documentId, attemptId);
             throw ex;
         } catch (RuntimeException ex) {
-            String safeReason = classifyFailure(ex);
-            log.warn("Processing failed for document {} (attempt {}): {} ({})",
-                    documentId, attemptId, safeReason, ex.getClass().getSimpleName());
-            failAttemptSafely(documentId, attemptId, safeReason);
+            FailureClassification classification = classify(ex);
+            log.warn("Processing failed for document {} (attempt {}, kind={}): {} ({})",
+                    documentId, attemptId, classification.kind(), classification.userSafeMessage(),
+                    ex.getClass().getSimpleName());
+            if (classification.kind() == FailureKind.RETRYABLE) {
+                handleRetryableFailureSafely(documentId, attemptId, classification.userSafeMessage());
+            } else {
+                failAttemptSafely(documentId, attemptId, classification.userSafeMessage());
+            }
         } finally {
             overallSample.stop(meterRegistry.timer("documind.processing.duration"));
             restoreMdc(MDC_DOCUMENT_ID, prevDocId);
@@ -177,9 +190,14 @@ public class DocumentProcessingService {
     }
 
     /**
-     * Commits completion and chunk replacement in one transaction. The fenced {@code COMPLETE} update runs first
-     * so PostgreSQL locks the document row before deleting or inserting chunks; any later failure rolls back
-     * everything atomically.
+     * Commits completion and chunk replacement in one transaction.
+     *
+     * <p>The fenced {@code COMPLETE} update runs first and verifies both {@code processing_attempt_id = ?}
+     * and {@code lease_expires_at > now()}, locking the document row before deleting existing chunks or
+     * inserting replacement chunks. The schema's approved terminal ready status is {@code COMPLETED}
+     * ({@code V1__init_schema.sql}). If the fenced update affects zero rows, {@link LeaseLostException} is
+     * thrown and the entire transaction rolls back; any failure during a subsequent JDBC batch likewise rolls
+     * back earlier batches, the deletion, and the document status update atomically.
      */
     void completeAtomically(UUID documentId, UUID attemptId, int pageCount, List<TextChunk> chunks,
             List<float[]> embeddings, long activeProfileId) {
@@ -192,6 +210,28 @@ public class DocumentProcessingService {
             chunkRepository.deleteByDocumentId(documentId);
             chunkRepository.saveAll(documentId, chunks, embeddings);
         });
+    }
+
+    private void handleRetryableFailureSafely(UUID documentId, UUID attemptId, String safeReason) {
+        try {
+            Optional<DocumentStatus> outcome = attemptRepository.failOrRequeueForRetry(
+                    documentId, attemptId, processingProperties.maxAttempts(), safeReason);
+            if (outcome.isEmpty()) {
+                meterRegistry.counter("documind.processing.lease_lost").increment();
+                log.warn("Retryable failure update skipped for document {} (attempt {}): lease expired or superseded",
+                        documentId, attemptId);
+            } else if (outcome.get() == DocumentStatus.UPLOADED) {
+                meterRegistry.counter("documind.processing.retry_requeued").increment();
+                log.info("Re-queued document {} after retryable failure on attempt {}", documentId, attemptId);
+            } else {
+                meterRegistry.counter("documind.processing.failed").increment();
+                log.warn("Document {} exhausted max attempts ({}) after retryable failure on attempt {}",
+                        documentId, processingProperties.maxAttempts(), attemptId);
+            }
+        } catch (RuntimeException dbEx) {
+            log.error("Could not record retryable failure state for document {} (attempt {}); recovery will reclaim after lease",
+                    documentId, attemptId, dbEx);
+        }
     }
 
     private void failAttemptSafely(UUID documentId, UUID attemptId, String safeReason) {
@@ -220,25 +260,54 @@ public class DocumentProcessingService {
     }
 
     static String classifyFailure(RuntimeException ex) {
+        return classify(ex).userSafeMessage();
+    }
+
+    /**
+     * Classifies a processing failure as {@link FailureKind#RETRYABLE} or {@link FailureKind#PERMANENT} and
+     * returns a user-safe message suitable for persistence in {@code failure_reason}.
+     */
+    static FailureClassification classify(RuntimeException ex) {
         if (ex instanceof PdfExtractionException pdfEx) {
-            return pdfEx.userSafeMessage();
+            FailureKind kind = pdfEx.reason() == PdfExtractionException.Reason.STORAGE_ERROR
+                    ? FailureKind.RETRYABLE
+                    : FailureKind.PERMANENT;
+            return new FailureClassification(kind, pdfEx.userSafeMessage());
         }
         if (ex instanceof EmbeddingDimensionMismatchException) {
-            return REASON_EMBEDDING_VALIDATION_FAILED;
+            return new FailureClassification(FailureKind.PERMANENT, REASON_EMBEDDING_VALIDATION_FAILED);
         }
         if (ex instanceof ProcessingTimeoutException) {
-            return REASON_PROCESSING_TIMEOUT;
+            return new FailureClassification(FailureKind.RETRYABLE, REASON_PROCESSING_TIMEOUT);
         }
         if (isCauseOf(ex, NonTransientAiException.class)
                 || hasCauseClassName(ex, NON_TRANSIENT_PROVIDER_EXCEPTIONS)) {
-            return REASON_AI_REQUEST_REJECTED;
+            return new FailureClassification(FailureKind.PERMANENT, REASON_AI_REQUEST_REJECTED);
         }
         if (isCauseOf(ex, TransientAiException.class)
                 || isCauseOf(ex, ResourceAccessException.class)
                 || hasCauseClassName(ex, TRANSIENT_PROVIDER_EXCEPTIONS)) {
-            return REASON_AI_UNAVAILABLE;
+            return new FailureClassification(FailureKind.RETRYABLE, REASON_AI_UNAVAILABLE);
         }
-        return REASON_UNEXPECTED_FAILURE;
+        // Check DataAccessResourceFailureException before NonTransientDataAccessException because it is a subclass.
+        if (isCauseOf(ex, DataAccessResourceFailureException.class)
+                || isCauseOf(ex, TransientDataAccessException.class)
+                || isCauseOf(ex, CannotCreateTransactionException.class)
+                || isCauseOf(ex, TransactionSystemException.class)) {
+            return new FailureClassification(FailureKind.RETRYABLE, REASON_TEMPORARY_INFRASTRUCTURE_ERROR);
+        }
+        if (isCauseOf(ex, NonTransientDataAccessException.class)) {
+            return new FailureClassification(FailureKind.PERMANENT, REASON_UNEXPECTED_FAILURE);
+        }
+        return new FailureClassification(FailureKind.PERMANENT, REASON_UNEXPECTED_FAILURE);
+    }
+
+    enum FailureKind {
+        PERMANENT,
+        RETRYABLE
+    }
+
+    record FailureClassification(FailureKind kind, String userSafeMessage) {
     }
 
     private static boolean isCauseOf(Throwable root, Class<? extends Throwable> type) {

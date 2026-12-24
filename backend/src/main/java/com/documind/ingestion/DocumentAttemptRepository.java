@@ -83,6 +83,20 @@ public class DocumentAttemptRepository {
               AND  lease_expires_at > now()
             """;
 
+    private static final String FAIL_OR_REQUEUE_SQL = """
+            UPDATE documents
+            SET    status = CASE WHEN processing_attempt_count < ? THEN 'UPLOADED' ELSE 'FAILED' END,
+                   failure_reason = CASE WHEN processing_attempt_count < ? THEN NULL ELSE ? END,
+                   processing_attempt_id = CASE WHEN processing_attempt_count < ? THEN NULL ELSE processing_attempt_id END,
+                   lease_expires_at = NULL,
+                   updated_at = now()
+            WHERE  id = ?
+              AND  status = 'PROCESSING'
+              AND  processing_attempt_id = ?
+              AND  lease_expires_at > now()
+            RETURNING status
+            """;
+
     private static final String RECOVER_EXPIRED_SQL = """
             UPDATE documents
             SET    status = CASE WHEN processing_attempt_count < ? THEN 'UPLOADED' ELSE 'FAILED' END,
@@ -189,6 +203,35 @@ public class DocumentAttemptRepository {
                 documentId,
                 attemptId);
         return updated == 1;
+    }
+
+    /**
+     * Handles a retryable failure for {@code attemptId} only if it still holds an unexpired lease.
+     * Re-queues the document to {@code UPLOADED} while {@code processing_attempt_count < maxAttempts},
+     * otherwise transitions it to terminal {@code FAILED} with {@code safeFailureReason}.
+     *
+     * @return the resulting {@link DocumentStatus} ({@code UPLOADED} or {@code FAILED}), or empty if the
+     *         attempt's lease expired or was superseded
+     */
+    public Optional<DocumentStatus> failOrRequeueForRetry(UUID documentId, UUID attemptId, int maxAttempts,
+            String safeFailureReason) {
+        Objects.requireNonNull(documentId, "documentId must not be null");
+        Objects.requireNonNull(attemptId, "attemptId must not be null");
+        if (maxAttempts < 1) {
+            throw new IllegalArgumentException("maxAttempts must be >= 1");
+        }
+        Objects.requireNonNull(safeFailureReason, "safeFailureReason must not be null");
+
+        List<DocumentStatus> rows = jdbc.query(
+                FAIL_OR_REQUEUE_SQL,
+                (rs, rowNum) -> DocumentStatus.valueOf(rs.getString("status")),
+                maxAttempts,
+                maxAttempts,
+                truncate(safeFailureReason, MAX_FAILURE_REASON_LENGTH),
+                maxAttempts,
+                documentId,
+                attemptId);
+        return rows.stream().findFirst();
     }
 
     /**
