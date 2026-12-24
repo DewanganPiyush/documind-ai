@@ -303,8 +303,11 @@ class DocumentProcessingIT extends AbstractIntegrationTest {
         assertThat(chunkCount).isEqualTo(completed.getChunkCount().longValue());
 
         // Late writes from superseded Worker A still match 0 rows.
+        assertThat(attemptRepository.heartbeat(doc.getId(), attemptA, Duration.ofMinutes(5))).isFalse();
         assertThat(attemptRepository.complete(doc.getId(), attemptA, 99, 99, activeProfile.id())).isFalse();
         assertThat(attemptRepository.fail(doc.getId(), attemptA, "late failure")).isFalse();
+        assertThat(attemptRepository.failOrRequeueForRetry(
+                doc.getId(), attemptA, processingProperties.maxAttempts(), "late retryable")).isEmpty();
         assertThat(documents.findByIdAndUserId(doc.getId(), owner.getId()).orElseThrow().getStatus())
                 .isEqualTo(DocumentStatus.COMPLETED);
         assertThat(chunkRepository.countByDocumentId(doc.getId())).isEqualTo(chunkCount);
@@ -489,6 +492,11 @@ class DocumentProcessingIT extends AbstractIntegrationTest {
                 List.of(new TextChunk(0, "Worker C active chunk", 1, 1, "Worker C active chunk".length())),
                 List.of(unitVector(0.6f)));
 
+        assertThat(attemptRepository.heartbeat(activeDoc.getId(), staleAttempt, Duration.ofMinutes(5))).isFalse();
+        assertThat(attemptRepository.fail(activeDoc.getId(), staleAttempt, "superseded failure")).isFalse();
+        assertThat(attemptRepository.failOrRequeueForRetry(
+                activeDoc.getId(), staleAttempt, processingProperties.maxAttempts(), "superseded retryable"))
+                .isEmpty();
         assertThatThrownBy(() -> processingService.completeAtomically(
                 activeDoc.getId(), staleAttempt, 1,
                 List.of(new TextChunk(0, "Superseded chunk", 1, 1, "Superseded chunk".length())),
@@ -540,6 +548,7 @@ class DocumentProcessingIT extends AbstractIntegrationTest {
 
     @Test
     void retryableFailuresRequeueUpToMaxAttemptsThenFailAndSucceedWithoutDuplicateChunks() {
+        assertThat(processingProperties.maxAttempts()).isEqualTo(3);
         EmbeddingService failingEmbeddings = mock(EmbeddingService.class);
         when(failingEmbeddings.activeProfile()).thenReturn(activeProfile);
         when(failingEmbeddings.embedDocuments(anyList(), any()))

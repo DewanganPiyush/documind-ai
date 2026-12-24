@@ -6,9 +6,14 @@ import com.documind.rag.EmbeddingDimensionMismatchException;
 import com.documind.rag.EmbeddingService;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.sql.SQLException;
+import java.sql.SQLRecoverableException;
+import java.sql.SQLTimeoutException;
+import java.sql.SQLTransientException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -17,6 +22,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -291,15 +297,53 @@ public class DocumentProcessingService {
         }
         // Check DataAccessResourceFailureException before NonTransientDataAccessException because it is a subclass.
         if (isCauseOf(ex, DataAccessResourceFailureException.class)
-                || isCauseOf(ex, TransientDataAccessException.class)
-                || isCauseOf(ex, CannotCreateTransactionException.class)
-                || isCauseOf(ex, TransactionSystemException.class)) {
+                || isCauseOf(ex, TransientDataAccessException.class)) {
             return new FailureClassification(FailureKind.RETRYABLE, REASON_TEMPORARY_INFRASTRUCTURE_ERROR);
         }
+        // Check NonTransientDataAccessException before transaction wrappers so wrapped constraint/syntax errors
+        // are always treated as permanent.
         if (isCauseOf(ex, NonTransientDataAccessException.class)) {
             return new FailureClassification(FailureKind.PERMANENT, REASON_UNEXPECTED_FAILURE);
         }
+        if (isCauseOf(ex, TransactionSystemException.class)
+                || isCauseOf(ex, CannotCreateTransactionException.class)) {
+            if (hasTransientInfrastructureCause(ex)) {
+                return new FailureClassification(FailureKind.RETRYABLE, REASON_TEMPORARY_INFRASTRUCTURE_ERROR);
+            }
+            return new FailureClassification(FailureKind.PERMANENT, REASON_UNEXPECTED_FAILURE);
+        }
         return new FailureClassification(FailureKind.PERMANENT, REASON_UNEXPECTED_FAILURE);
+    }
+
+    private static boolean hasTransientInfrastructureCause(Throwable root) {
+        Throwable current = root;
+        for (int depth = 0; current != null && depth < 16; depth++) {
+            if (current instanceof SQLTransientException
+                    || current instanceof SQLRecoverableException
+                    || current instanceof SQLTimeoutException
+                    || current instanceof IOException
+                    || current instanceof TimeoutException) {
+                return true;
+            }
+            if (current instanceof SQLException sqlEx && isTransientSqlState(sqlEx.getSQLState())) {
+                return true;
+            }
+            current = current.getCause() == current ? null : current.getCause();
+        }
+        return false;
+    }
+
+    private static boolean isTransientSqlState(String sqlState) {
+        if (sqlState == null || sqlState.length() < 2) {
+            return false;
+        }
+        return sqlState.startsWith("08")
+                || sqlState.startsWith("40")
+                || sqlState.startsWith("53")
+                || "57P01".equals(sqlState)
+                || "57P02".equals(sqlState)
+                || "57P03".equals(sqlState)
+                || "57014".equals(sqlState);
     }
 
     enum FailureKind {

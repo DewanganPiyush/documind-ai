@@ -22,7 +22,10 @@ import com.documind.rag.EmbeddingDimensionMismatchException;
 import com.documind.rag.EmbeddingProfile;
 import com.documind.rag.EmbeddingService;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.net.SocketTimeoutException;
 import java.net.http.HttpTimeoutException;
+import java.sql.SQLException;
+import java.sql.SQLTransientConnectionException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -31,6 +34,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -218,10 +222,52 @@ class DocumentProcessingServiceTest {
                 });
         assertThat(DocumentProcessingService.classify(new TransientDataAccessResourceException("deadlock")).kind())
                 .isEqualTo(FailureKind.RETRYABLE);
-        assertThat(DocumentProcessingService.classify(new CannotCreateTransactionException("pool")).kind())
+        assertThat(DocumentProcessingService.classify(
+                new TransactionSystemException("commit", new SQLException("reset", "08006"))).kind())
                 .isEqualTo(FailureKind.RETRYABLE);
-        assertThat(DocumentProcessingService.classify(new TransactionSystemException("commit")).kind())
+        assertThat(DocumentProcessingService.classify(
+                new TransactionSystemException("commit", new SQLException("deadlock", "40P01"))).kind())
                 .isEqualTo(FailureKind.RETRYABLE);
+        assertThat(DocumentProcessingService.classify(
+                new CannotCreateTransactionException("open", new SQLException("too many conns", "53300"))).kind())
+                .isEqualTo(FailureKind.RETRYABLE);
+        assertThat(DocumentProcessingService.classify(
+                new CannotCreateTransactionException("open", new SQLException("admin shutdown", "57P01"))).kind())
+                .isEqualTo(FailureKind.RETRYABLE);
+        assertThat(DocumentProcessingService.classify(
+                new CannotCreateTransactionException("open", new SQLTransientConnectionException("pool"))).kind())
+                .isEqualTo(FailureKind.RETRYABLE);
+        assertThat(DocumentProcessingService.classify(
+                new TransactionSystemException("commit", new SocketTimeoutException("read timeout"))).kind())
+                .isEqualTo(FailureKind.RETRYABLE);
+        assertThat(DocumentProcessingService.classify(
+                new CannotCreateTransactionException("open", new TimeoutException("timed out"))).kind())
+                .isEqualTo(FailureKind.RETRYABLE);
+        assertThat(DocumentProcessingService.classify(
+                new TransactionSystemException("commit", new DataAccessResourceFailureException("db down"))).kind())
+                .isEqualTo(FailureKind.RETRYABLE);
+
+        // Transaction wrappers with missing or non-transient root causes must be permanent
+        assertThat(DocumentProcessingService.classify(new TransactionSystemException("commit failed")).kind())
+                .isEqualTo(FailureKind.PERMANENT);
+        assertThat(DocumentProcessingService.classify(new CannotCreateTransactionException("open failed")).kind())
+                .isEqualTo(FailureKind.PERMANENT);
+        assertThat(DocumentProcessingService.classify(
+                new TransactionSystemException("commit", new DataIntegrityViolationException("unique"))).kind())
+                .isEqualTo(FailureKind.PERMANENT);
+        assertThat(DocumentProcessingService.classify(
+                new TransactionSystemException("commit", new SQLException("unique", "23505"))).kind())
+                .isEqualTo(FailureKind.PERMANENT);
+        assertThat(DocumentProcessingService.classify(
+                new CannotCreateTransactionException("open", new SQLException("auth", "28P01"))).kind())
+                .isEqualTo(FailureKind.PERMANENT);
+        assertThat(DocumentProcessingService.classify(
+                new TransactionSystemException("commit", new SQLException("syntax", "42601"))).kind())
+                .isEqualTo(FailureKind.PERMANENT);
+        assertThat(DocumentProcessingService.classify(
+                new TransactionSystemException("commit", new IllegalStateException("bug"))).kind())
+                .isEqualTo(FailureKind.PERMANENT);
+
         assertThat(DocumentProcessingService.classify(PdfExtractionException.storageError(null)).kind())
                 .isEqualTo(FailureKind.RETRYABLE);
         assertThat(DocumentProcessingService.classify(new DocumentProcessingService.ProcessingTimeoutException()))
