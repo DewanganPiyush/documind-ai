@@ -1,7 +1,13 @@
 package com.documind.rag;
 
 import java.sql.Types;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.SqlParameterValue;
 import org.springframework.stereotype.Repository;
 
@@ -11,6 +17,17 @@ import org.springframework.stereotype.Repository;
  */
 @Repository
 public class EmbeddingProfileRepository {
+
+    private static final RowMapper<EmbeddingProfile> PROFILE_ROW_MAPPER = (rs, rowNum) -> new EmbeddingProfile(
+            rs.getLong("id"),
+            rs.getString("provider"),
+            rs.getString("model_name"),
+            rs.getString("model_revision"),
+            rs.getInt("dimensions"),
+            rs.getString("document_prefix"),
+            rs.getString("document_preprocessing_version"),
+            rs.getString("query_prefix"),
+            rs.getString("query_preprocessing_version"));
 
     private final JdbcTemplate jdbc;
 
@@ -45,6 +62,36 @@ public class EmbeddingProfileRepository {
                 candidate.documentPreprocessingVersion(), nullableText(candidate.queryPrefix()),
                 candidate.queryPreprocessingVersion());
         return candidate.withId(id);
+    }
+
+    /** Loads a single embedding profile by its primary key. */
+    public Optional<EmbeddingProfile> findById(long id) {
+        List<EmbeddingProfile> rows = jdbc.query("""
+                SELECT id, provider, model_name, model_revision, dimensions,
+                       document_prefix, document_preprocessing_version, query_prefix, query_preprocessing_version
+                FROM   embedding_profiles
+                WHERE  id = ?
+                """, PROFILE_ROW_MAPPER, id);
+        return rows.stream().findFirst();
+    }
+
+    /** Loads all requested embedding profiles in one query; missing IDs are omitted from the returned map. */
+    public Map<Long, EmbeddingProfile> findAllByIds(Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return Map.of();
+        }
+        Long[] uniqueIds = ids.stream().distinct().toArray(Long[]::new);
+        List<EmbeddingProfile> rows = jdbc.query("""
+                SELECT id, provider, model_name, model_revision, dimensions,
+                       document_prefix, document_preprocessing_version, query_prefix, query_preprocessing_version
+                FROM   embedding_profiles
+                WHERE  id = ANY(?)
+                """, ps -> ps.setArray(1, ps.getConnection().createArrayOf("bigint", uniqueIds)), PROFILE_ROW_MAPPER);
+        Map<Long, EmbeddingProfile> byId = new LinkedHashMap<>();
+        for (EmbeddingProfile profile : rows) {
+            byId.put(profile.id(), profile);
+        }
+        return byId;
     }
 
     /** Number of completed documents embedded with a profile other than the active one. */

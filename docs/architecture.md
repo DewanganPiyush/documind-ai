@@ -108,7 +108,8 @@ com.documind
 │                  StorageReconciliationJob
 ├── ingestion/     DocumentProcessingService (pipeline), PdfTextExtractor, TextCleaner,
 │                  TextChunker, ChunkRepository (JdbcTemplate),
-│                  ProcessingAttemptRepository (guarded UPDATEs), ProcessingRecoveryJob
+│                  DocumentAttemptRepository (guarded UPDATEs), DocumentProcessingDispatcher,
+│                  ProcessingRecoveryJob
 ├── rag/           RagService, VectorSearchRepository, PromptBuilder, CitationValidator,
 │                  EmbeddingService, EmbeddingProfileService, EmbeddingCompatibilityValidator,
 │                  AiProviderConfigValidator, prompts/*.st

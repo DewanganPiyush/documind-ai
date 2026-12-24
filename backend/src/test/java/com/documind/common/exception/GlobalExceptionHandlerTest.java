@@ -10,9 +10,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.documind.common.web.TraceIdFilter;
+import com.documind.document.DocumentBusyException;
+import com.documind.document.DuplicateDocumentException;
+import com.documind.document.UploadOutcomeUnknownException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
@@ -24,6 +28,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -143,9 +148,43 @@ class GlobalExceptionHandlerTest {
                 .isInstanceOf(AccessDeniedException.class);
     }
 
+    @Test
+    void duplicateDocumentIncludesExistingDocumentIdAtTopLevel() throws Exception {
+        mvc.perform(get("/test/duplicate-document"))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("DUPLICATE_DOCUMENT"))
+                .andExpect(jsonPath("$.existingDocumentId").value(TestController.EXISTING_DOC_ID.toString()));
+    }
+
+    @Test
+    void maxUploadSizeExceededReturns413FileTooLargeWithoutFrameworkDetail() throws Exception {
+        MvcResult result = mvc.perform(get("/test/too-large"))
+                .andExpect(status().isContentTooLarge())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("FILE_TOO_LARGE"))
+                .andExpect(jsonPath("$.detail").value(ErrorCode.FILE_TOO_LARGE.defaultDetail()))
+                .andReturn();
+
+        assertThat(result.getResponse().getContentAsString())
+                .doesNotContain("MaxUploadSizeExceededException", "20971520");
+    }
+
+    @Test
+    void documentBusyAndUploadOutcomeUnknownUseAgreedStatuses() throws Exception {
+        mvc.perform(get("/test/document-busy"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errorCode").value("DOCUMENT_BUSY"));
+        mvc.perform(get("/test/upload-unknown"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.errorCode").value("UPLOAD_OUTCOME_UNKNOWN"));
+    }
+
     @RestController
     @RequestMapping("/test")
     static class TestController {
+
+        static final UUID EXISTING_DOC_ID = UUID.fromString("c4d2e8a1-0000-0000-0000-000000000001");
 
         record Body(@NotBlank String name, @Size(min = 8) String secret) {
         }
@@ -174,6 +213,26 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/denied")
         void denied() {
             throw new AccessDeniedException("denied");
+        }
+
+        @GetMapping("/duplicate-document")
+        void duplicateDocument() {
+            throw new DuplicateDocumentException(EXISTING_DOC_ID);
+        }
+
+        @GetMapping("/too-large")
+        void tooLarge() {
+            throw new MaxUploadSizeExceededException(20971520L);
+        }
+
+        @GetMapping("/document-busy")
+        void documentBusy() {
+            throw new DocumentBusyException();
+        }
+
+        @GetMapping("/upload-unknown")
+        void uploadUnknown() {
+            throw new UploadOutcomeUnknownException();
         }
     }
 }

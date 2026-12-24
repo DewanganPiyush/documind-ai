@@ -24,7 +24,8 @@ spring:
   servlet:
     multipart:
       max-file-size: ${UPLOAD_MAX_FILE_SIZE:20MB}
-      max-request-size: ${UPLOAD_MAX_FILE_SIZE:20MB}
+      # 1MB headroom above max-file-size so a true 20MB PDF plus multipart headers passes servlet parsing
+      max-request-size: ${UPLOAD_MAX_REQUEST_SIZE:21MB}
   ai:
     retry:
       max-attempts: 3
@@ -93,3 +94,22 @@ documind:
     probe:
       max-attempts: 3
       initial-backoff: 2s
+  upload:
+    max-file-size: ${UPLOAD_MAX_FILE_SIZE:20MB}
+    max-pages: ${UPLOAD_MAX_PAGES:500}
+  storage:
+    path: ${STORAGE_PATH:/data/documents}
+    reconcile-interval: ${STORAGE_RECONCILE_INTERVAL:1h}
+    orphan-grace-period: ${STORAGE_ORPHAN_GRACE_PERIOD:1h}
+    orphan-delete-enabled: ${STORAGE_ORPHAN_DELETE_ENABLED:true}
+    orphan-max-delete-ratio: ${STORAGE_ORPHAN_MAX_DELETE_RATIO:0.5}
+  chunking:
+    size: ${CHUNK_SIZE:1000}
+    overlap: ${CHUNK_OVERLAP:200}
+  processing:
+    lease-duration: ${PROCESSING_LEASE_DURATION:5m}
+    heartbeat-min-interval: ${PROCESSING_HEARTBEAT_MIN_INTERVAL:15s}
+    max-attempts: ${PROCESSING_MAX_ATTEMPTS:3}
+    max-duration: ${PROCESSING_MAX_DURATION:30m}
+    recovery-interval: ${PROCESSING_RECOVERY_INTERVAL:60s}
+    stale-upload-age: ${PROCESSING_STALE_UPLOAD_AGE:2m}

@@ -9,6 +9,7 @@ import java.time.Clock;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -30,6 +31,9 @@ public class ProblemDetailFactory {
 
     /** RFC 9457 default problem type, shown explicitly as in the API contract (docs/api-documentation.md §6.1). */
     private static final URI ABOUT_BLANK = URI.create("about:blank");
+
+    /** Standard properties that callers may not overwrite through {@code extraProperties}. */
+    private static final Set<String> RESERVED_PROPERTIES = Set.of("errorCode", "timestamp", "traceId", "fieldErrors");
 
     private final Clock clock;
 
@@ -58,6 +62,15 @@ public class ProblemDetailFactory {
      */
     public ProblemDetail create(HttpServletRequest request, ErrorCode code, HttpStatusCode status, String detail,
             List<InvalidField> fieldErrors) {
+        return create(request, code, status, detail, fieldErrors, Map.of());
+    }
+
+    /**
+     * Full variant with optional extra top-level properties (e.g. {@code existingDocumentId} on duplicate upload).
+     * Reserved standard property names are ignored so callers cannot overwrite them.
+     */
+    public ProblemDetail create(HttpServletRequest request, ErrorCode code, HttpStatusCode status, String detail,
+            List<InvalidField> fieldErrors, Map<String, Object> extraProperties) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
         problem.setType(ABOUT_BLANK);           // Spring Framework 7 leaves the type null (= omitted) by default
         HttpStatus resolved = HttpStatus.resolve(status.value());
@@ -68,6 +81,13 @@ public class ProblemDetailFactory {
         problem.setProperty("traceId", TraceIdFilter.traceIdOf(request));
         if (fieldErrors != null && !fieldErrors.isEmpty()) {
             problem.setProperty("fieldErrors", List.copyOf(fieldErrors));
+        }
+        if (extraProperties != null && !extraProperties.isEmpty()) {
+            extraProperties.forEach((key, value) -> {
+                if (key != null && value != null && !RESERVED_PROPERTIES.contains(key)) {
+                    problem.setProperty(key, value);
+                }
+            });
         }
         return problem;
     }

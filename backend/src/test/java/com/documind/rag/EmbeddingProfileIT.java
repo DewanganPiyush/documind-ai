@@ -7,6 +7,8 @@ import com.documind.support.AbstractIntegrationTest;
 import com.documind.support.FakeEmbeddingModel;
 import com.documind.support.TestcontainersConfiguration;
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -74,5 +76,24 @@ class EmbeddingProfileIT extends AbstractIntegrationTest {
         assertThatThrownBy(validator::validateAndResolve)
                 .isInstanceOf(EmbeddingConfigurationException.class)
                 .hasMessageContaining("document_chunks.embedding is 'vector(768)'");
+    }
+
+    @Test
+    void findByIdAndFindAllByIdsLoadProfilesAndLabels() {
+        EmbeddingProfile first = repository.findOrCreate(new EmbeddingProfile(null, "ollama", "lookup-a",
+                "sha256:abcdef0123456789", 768, "search_document: ", "doc-v1", "search_query: ", "query-v1"));
+        EmbeddingProfile second = repository.findOrCreate(new EmbeddingProfile(null, "openai", "lookup-b",
+                null, 768, null, "doc-v1", null, "query-v1"));
+
+        assertThat(repository.findById(first.id())).contains(first);
+        assertThat(repository.findById(999_999_999L)).isEmpty();
+        assertThat(first.label()).isEqualTo("ollama/lookup-a@sha256:abcdef012345 (768d, doc-v1/query-v1)");
+
+        Map<Long, EmbeddingProfile> found = repository.findAllByIds(List.of(first.id(), second.id(), first.id(),
+                999_999_999L));
+        assertThat(found).containsOnlyKeys(first.id(), second.id())
+                .containsEntry(first.id(), first)
+                .containsEntry(second.id(), second);
+        assertThat(repository.findAllByIds(List.of())).isEmpty();
     }
 }

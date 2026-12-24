@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.NativeWebRequest;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 /**
@@ -49,7 +50,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(ApiException.class)
     ResponseEntity<ProblemDetail> handleApiException(ApiException ex, HttpServletRequest request) {
         ErrorCode code = ex.errorCode();
-        ProblemDetail body = problems.create(request, code, code.status(), ex.getMessage(), ex.fieldErrors());
+        ProblemDetail body = problems.create(request, code, code.status(), ex.getMessage(), ex.fieldErrors(),
+                ex.properties());
         return problemResponse(code.status(), new HttpHeaders(), body);
     }
 
@@ -95,6 +97,16 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
             }
         });
         return validationFailed(fieldErrors, headers, request);
+    }
+
+    /** Multipart upload exceeded the configured servlet size limit: return a user-safe {@code 413 FILE_TOO_LARGE}. */
+    @Override
+    protected ResponseEntity<Object> handleMaxUploadSizeExceededException(MaxUploadSizeExceededException ex,
+            HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        ErrorCode code = ErrorCode.FILE_TOO_LARGE;
+        ProblemDetail body = problems.create(servletRequest(request), code);
+        return ResponseEntity.status(code.status()).headers(headers).contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(body);
     }
 
     /**

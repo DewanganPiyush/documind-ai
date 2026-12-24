@@ -100,6 +100,26 @@ class ProblemDetailFactoryTest {
                 .doesNotContainKey("properties");
     }
 
+    @Test
+    void extraPropertiesAreIncludedAtTopLevelWithoutOverwritingReservedFields() {
+        Map<String, Object> extra = Map.of(
+                "existingDocumentId", "c4d2e8a1-0000-0000-0000-000000000001",
+                "errorCode", "HIJACKED",
+                "traceId", "hijacked-trace",
+                "timestamp", "1999-01-01T00:00:00Z");
+
+        ProblemDetail problem = factory.create(request("POST", "/api/v1/documents/upload"),
+                ErrorCode.DUPLICATE_DOCUMENT, HttpStatus.CONFLICT, ErrorCode.DUPLICATE_DOCUMENT.defaultDetail(),
+                List.of(), extra);
+
+        Map<String, Object> json = factory.toJsonMap(problem);
+        assertThat(json)
+                .containsEntry("existingDocumentId", "c4d2e8a1-0000-0000-0000-000000000001")
+                .containsEntry("errorCode", "DUPLICATE_DOCUMENT")
+                .containsEntry("traceId", "trace-1")
+                .containsEntry("timestamp", "2026-12-24T01:00:00Z");
+    }
+
     private static MockHttpServletRequest request(String method, String path) {
         MockHttpServletRequest request = new MockHttpServletRequest(method, path);
         request.setAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE, "trace-1");

@@ -22,8 +22,16 @@ public enum ErrorCode {
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "The HTTP method is not supported for this resource"),
     NOT_ACCEPTABLE(HttpStatus.NOT_ACCEPTABLE, "The requested response format is not supported"),
     EMAIL_ALREADY_EXISTS(HttpStatus.CONFLICT, "An account with this email already exists"),
+    INVALID_FILE(HttpStatus.BAD_REQUEST, "The uploaded file is not a valid PDF"),
+    DUPLICATE_DOCUMENT(HttpStatus.CONFLICT, "This document has already been uploaded"),
+    INVALID_DOCUMENT_STATE(HttpStatus.CONFLICT, "The document cannot be reprocessed in its current state"),
+    DOCUMENT_BUSY(HttpStatus.CONFLICT, "The document is currently being processed. Please try again shortly"),
+    FILE_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "The uploaded file exceeds the maximum allowed size"),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "The request content type is not supported"),
     CURRENT_PASSWORD_INCORRECT(HttpStatus.UNPROCESSABLE_CONTENT, "The current password is incorrect"),
+    UPLOAD_FAILED(HttpStatus.SERVICE_UNAVAILABLE, "Upload could not be completed. Please try again"),
+    UPLOAD_OUTCOME_UNKNOWN(HttpStatus.SERVICE_UNAVAILABLE,
+            "Upload status could not be confirmed. Check your documents list before uploading again."),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR,
             "An unexpected error occurred. Quote the traceId if you report this problem.");
 
@@ -57,6 +65,7 @@ public enum ErrorCode {
             case 404 -> NOT_FOUND;
             case 405 -> METHOD_NOT_ALLOWED;
             case 406 -> NOT_ACCEPTABLE;
+            case 413 -> FILE_TOO_LARGE;
             case 415 -> UNSUPPORTED_MEDIA_TYPE;
             default -> INTERNAL_ERROR;
         };

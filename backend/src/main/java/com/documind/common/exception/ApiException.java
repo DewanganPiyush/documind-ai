@@ -1,6 +1,7 @@
 package com.documind.common.exception;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Base class for expected business errors (duplicate email, wrong current password, ...).
@@ -29,5 +30,10 @@ public class ApiException extends RuntimeException {
     /** Field-level errors to include in the response; empty for most exceptions. */
     public List<InvalidField> fieldErrors() {
         return List.of();
+    }
+
+    /** Optional extra top-level ProblemDetail properties (e.g. {@code existingDocumentId}). */
+    public Map<String, Object> properties() {
+        return Map.of();
     }
 }
