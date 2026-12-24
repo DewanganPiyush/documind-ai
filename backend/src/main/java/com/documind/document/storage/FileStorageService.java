@@ -1,6 +1,7 @@
 package com.documind.document.storage;
 
 import java.io.InputStream;
+import java.util.stream.Stream;
 
 /**
  * Storage abstraction for uploaded PDF files, intentionally independent of the local filesystem so an object
@@ -45,4 +46,23 @@ public interface FileStorageService {
 
     /** Checks whether a permanently stored PDF exists for the given server-generated key. */
     boolean exists(String storageKey);
+
+    /**
+     * Lazily lists permanently stored PDFs. Callers must consume the returned stream inside a
+     * {@code try-with-resources} block so any underlying directory handle is released.
+     */
+    Stream<StoredFileEntry> listStoredFiles();
+
+    /**
+     * Lazily lists staged temporary upload files. Callers must consume the returned stream inside a
+     * {@code try-with-resources} block so any underlying directory handle is released.
+     */
+    Stream<StoredFileEntry> listStagedFiles();
+
+    /**
+     * Idempotently removes a staged temporary upload file.
+     *
+     * @return {@code true} if the file existed and was deleted, {@code false} if it was already absent
+     */
+    boolean deleteStagedIfExists(String stagingId);
 }

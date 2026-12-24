@@ -1,6 +1,7 @@
 package com.documind.ingestion;
 
 import com.documind.document.DocumentStatus;
+import com.documind.document.DocumentStatusView;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -116,6 +117,33 @@ public class DocumentAttemptRepository {
               AND  updated_at < now() - make_interval(secs => ?)
             ORDER  BY updated_at ASC
             LIMIT  ?
+            """;
+
+    private static final String REQUEUE_FOR_REPROCESS_SQL = """
+            UPDATE documents
+            SET    status = 'UPLOADED',
+                   processing_attempt_id = NULL,
+                   processing_attempt_count = 0,
+                   processing_worker = NULL,
+                   failure_reason = NULL,
+                   lease_expires_at = NULL,
+                   heartbeat_at = NULL,
+                   processing_started_at = NULL,
+                   processing_completed_at = NULL,
+                   updated_at = now()
+            WHERE  id = ?
+              AND  user_id = ?
+              AND  (status = 'FAILED'
+                    OR (status = 'COMPLETED' AND embedding_profile_id IS DISTINCT FROM ?))
+            RETURNING id, status, failure_reason, updated_at
+            """;
+
+    private static final String DELETE_IF_NOT_PROCESSING_SQL = """
+            DELETE FROM documents
+            WHERE  id = ?
+              AND  user_id = ?
+              AND  status <> 'PROCESSING'
+            RETURNING storage_key
             """;
 
     private static final RowMapper<ClaimedDocument> CLAIMED_ROW_MAPPER = (rs, rowNum) -> {
@@ -263,6 +291,47 @@ public class DocumentAttemptRepository {
                 (rs, rowNum) -> rs.getObject("id", UUID.class),
                 toSeconds(staleAge),
                 limit);
+    }
+
+    /**
+     * Atomically resets an eligible document ({@code FAILED}, or {@code COMPLETED} with a non-active embedding
+     * profile) back to {@code UPLOADED} and clears prior processing metadata. Existing chunks are intentionally
+     * left intact and replaced atomically only when the next processing attempt commits {@code COMPLETED}.
+     */
+    public Optional<DocumentStatusView> requeueForReprocess(UUID documentId, UUID userId, long activeProfileId) {
+        Objects.requireNonNull(documentId, "documentId must not be null");
+        Objects.requireNonNull(userId, "userId must not be null");
+
+        List<DocumentStatusView> rows = jdbc.query(
+                REQUEUE_FOR_REPROCESS_SQL,
+                (rs, rowNum) -> new DocumentStatusView(
+                        rs.getObject("id", UUID.class),
+                        DocumentStatus.valueOf(rs.getString("status")),
+                        rs.getString("failure_reason"),
+                        rs.getTimestamp("updated_at").toInstant()),
+                documentId,
+                userId,
+                activeProfileId);
+        return rows.stream().findFirst();
+    }
+
+    /**
+     * Atomically deletes a user-owned document unless it is currently {@code PROCESSING}. Database foreign-key
+     * cascades remove {@code document_chunks} and document-scoped {@code conversations} in the same transaction.
+     *
+     * @return the deleted document's {@code storage_key} for post-commit file cleanup, or empty if the document
+     *         does not exist for this user or is currently {@code PROCESSING}
+     */
+    public Optional<String> deleteIfNotProcessing(UUID documentId, UUID userId) {
+        Objects.requireNonNull(documentId, "documentId must not be null");
+        Objects.requireNonNull(userId, "userId must not be null");
+
+        List<String> rows = jdbc.query(
+                DELETE_IF_NOT_PROCESSING_SQL,
+                (rs, rowNum) -> rs.getString("storage_key"),
+                documentId,
+                userId);
+        return rows.stream().findFirst();
     }
 
     private static void requirePositive(Duration duration, String name) {

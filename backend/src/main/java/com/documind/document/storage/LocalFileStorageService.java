@@ -17,6 +17,7 @@ import java.util.HexFormat;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -176,6 +177,64 @@ public class LocalFileStorageService implements FileStorageService {
     public boolean exists(String storageKey) {
         Path file = resolveSafe(filesDir, storageKey, STORAGE_KEY_PATTERN, "storageKey");
         return Files.exists(file);
+    }
+
+    @Override
+    public Stream<StoredFileEntry> listStoredFiles() {
+        return listEntries(filesDir, STORAGE_KEY_PATTERN, "stored files");
+    }
+
+    @Override
+    public Stream<StoredFileEntry> listStagedFiles() {
+        return listEntries(tmpDir, STAGING_ID_PATTERN, "staged files");
+    }
+
+    @Override
+    public boolean deleteStagedIfExists(String stagingId) {
+        Path tempPath = resolveSafe(tmpDir, stagingId, STAGING_ID_PATTERN, "stagingId");
+        try {
+            return Files.deleteIfExists(tempPath);
+        } catch (IOException e) {
+            throw new StorageException("Failed to delete staged temporary file", e);
+        }
+    }
+
+    private Stream<StoredFileEntry> listEntries(Path dir, Pattern pattern, String label) {
+        if (!Files.exists(dir)) {
+            return Stream.empty();
+        }
+        try {
+            Stream<Path> paths = Files.list(dir);
+            return paths
+                    .filter(path -> isMatchingEntry(path, pattern, label))
+                    .map(path -> toEntryOrNull(path, label))
+                    .filter(Objects::nonNull)
+                    .onClose(paths::close);
+        } catch (NoSuchFileException e) {
+            return Stream.empty();
+        } catch (IOException e) {
+            throw new StorageException("Failed to list " + label + " directory", e);
+        }
+    }
+
+    private boolean isMatchingEntry(Path path, Pattern pattern, String label) {
+        String name = path.getFileName().toString();
+        if (!Files.isRegularFile(path) || !pattern.matcher(name).matches()) {
+            log.warn("Skipping unexpected entry in {} directory: {}", label, name);
+            return false;
+        }
+        return true;
+    }
+
+    private StoredFileEntry toEntryOrNull(Path path, String label) {
+        String name = path.getFileName().toString();
+        try {
+            return new StoredFileEntry(name, Files.getLastModifiedTime(path).toInstant());
+        } catch (NoSuchFileException e) {
+            return null;
+        } catch (IOException e) {
+            throw new StorageException("Failed to inspect entry in " + label + " directory", e);
+        }
     }
 
     private static Path resolveSafe(Path baseDir, String name, Pattern pattern, String label) {

@@ -16,6 +16,14 @@ public class ValidationFailedException extends ApiException {
         this.fieldErrors = List.of(new InvalidField(field, message));
     }
 
+    public ValidationFailedException(List<InvalidField> fieldErrors) {
+        super(ErrorCode.VALIDATION_FAILED);
+        if (fieldErrors == null || fieldErrors.isEmpty()) {
+            throw new IllegalArgumentException("fieldErrors must not be empty");
+        }
+        this.fieldErrors = List.copyOf(fieldErrors);
+    }
+
     @Override
     public List<InvalidField> fieldErrors() {
         return fieldErrors;

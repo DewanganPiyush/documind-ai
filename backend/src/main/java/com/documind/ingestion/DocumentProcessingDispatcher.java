@@ -2,6 +2,7 @@ package com.documind.ingestion;
 
 import com.documind.common.config.AsyncConfig;
 import com.documind.common.web.TraceIdFilter;
+import com.documind.document.DocumentReprocessedEvent;
 import com.documind.document.DocumentUploadedEvent;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.util.Objects;
@@ -42,6 +43,11 @@ public class DocumentProcessingDispatcher {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onDocumentUploaded(DocumentUploadedEvent event) {
+        submit(event.documentId(), event.traceId());
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onDocumentReprocessed(DocumentReprocessedEvent event) {
         submit(event.documentId(), event.traceId());
     }
 

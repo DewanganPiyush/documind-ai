@@ -17,6 +17,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 public class AsyncConfig {
 
     public static final String DOCUMENT_PROCESSING_EXECUTOR = "documentProcessingExecutor";
+    public static final String FILE_DELETION_EXECUTOR = "fileDeletionExecutor";
 
     @Bean(name = DOCUMENT_PROCESSING_EXECUTOR)
     public ThreadPoolTaskExecutor documentProcessingExecutor(ProcessingExecutorProperties props) {
@@ -29,6 +30,21 @@ public class AsyncConfig {
         executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(props.awaitTerminationSeconds());
+        executor.initialize();
+        return executor;
+    }
+
+    @Bean(name = FILE_DELETION_EXECUTOR)
+    public ThreadPoolTaskExecutor fileDeletionExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(1);
+        executor.setMaxPoolSize(2);
+        executor.setQueueCapacity(200);
+        executor.setThreadNamePrefix("file-del-");
+        executor.setTaskDecorator(new MdcTaskDecorator());
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(15);
         executor.initialize();
         return executor;
     }

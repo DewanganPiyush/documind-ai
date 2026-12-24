@@ -120,6 +120,38 @@ class LocalFileStorageServiceTest {
                 .isInstanceOf(StorageException.class);
     }
 
+    @Test
+    void listsStoredAndStagedFilesSkippingUnexpectedEntriesAndDeletesStagedSafely() throws Exception {
+        LocalFileStorageService service = storage();
+
+        // Non-existent directories return empty streams.
+        try (var stored = service.listStoredFiles(); var staged = service.listStagedFiles()) {
+            assertThat(stored.toList()).isEmpty();
+            assertThat(staged.toList()).isEmpty();
+        }
+
+        byte[] payload = "%PDF-1.7\nlist test\n%%EOF\n".getBytes(StandardCharsets.US_ASCII);
+        StagedUpload stagedUpload = service.stagePdf(new ByteArrayInputStream(payload), 1024);
+        Files.writeString(tempDir.resolve("tmp").resolve("notes.txt"), "unexpected");
+        Files.createDirectories(tempDir.resolve("files"));
+        Files.writeString(tempDir.resolve("files").resolve("stray.txt"), "unexpected");
+
+        try (var staged = service.listStagedFiles()) {
+            assertThat(staged.map(StoredFileEntry::key).toList()).containsExactly(stagedUpload.stagingId());
+        }
+
+        String storageKey = service.promote(stagedUpload);
+        try (var stored = service.listStoredFiles()) {
+            assertThat(stored.map(StoredFileEntry::key).toList()).containsExactly(storageKey);
+        }
+
+        StagedUpload tempToDelete = service.stagePdf(new ByteArrayInputStream(payload), 1024);
+        assertThat(service.deleteStagedIfExists(tempToDelete.stagingId())).isTrue();
+        assertThat(service.deleteStagedIfExists(tempToDelete.stagingId())).isFalse();
+        assertThatThrownBy(() -> service.deleteStagedIfExists("../escape.part"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     private static final class OneByteAtATimeStream extends InputStream {
         private final byte[] data;
         private int pos;
