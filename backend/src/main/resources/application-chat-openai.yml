@@ -7,6 +7,10 @@ spring:
       chat:
         base-url: ${OPENAI_BASE_URL:https://api.openai.com}
         api-key: ${OPENAI_API_KEY:}
+        # Applied as OkHttp callTimeout/readTimeout/writeTimeout; connect timeout is enforced via interceptor.
+        timeout: ${AI_CHAT_TIMEOUT:60s}
+        # SDK retries AFTER the initial call (1 => 2 total attempts; Retry-After is clamped to 8s by RetryingHttpClient).
+        max-retries: 1
         options:
           model: ${OPENAI_CHAT_MODEL:}
           temperature: 0.1

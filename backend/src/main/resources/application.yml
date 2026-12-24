@@ -110,6 +110,16 @@ documind:
     probe:
       max-attempts: 3
       initial-backoff: 2s
+  rag:
+    top-k: ${RAG_TOP_K:5}
+    similarity-threshold: ${RAG_SIMILARITY_THRESHOLD:0.55}
+    max-context-chars: ${RAG_MAX_CONTEXT_CHARS:8000}
+    max-history-messages: ${RAG_MAX_HISTORY_MESSAGES:4}
+    require-citations: ${RAG_REQUIRE_CITATIONS:true}
+    snippet-max-chars: ${RAG_SNIPPET_MAX_CHARS:300}
+    chat-max-retries: ${RAG_CHAT_MAX_RETRIES:1}
+    chat-retry-backoff: ${RAG_CHAT_RETRY_BACKOFF:1s}
+    canary-token: ${RAG_CANARY_TOKEN:DOCUMIND_CANARY_9F3A7C}
   upload:
     max-file-size: ${UPLOAD_MAX_FILE_SIZE:20MB}
     max-pages: ${UPLOAD_MAX_PAGES:500}

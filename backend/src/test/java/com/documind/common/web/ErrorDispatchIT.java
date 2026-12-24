@@ -35,6 +35,7 @@ import tools.jackson.databind.json.JsonMapper;
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
+                "spring.ai.model.chat=none",
                 "spring.ai.model.embedding=none",
                 "documind.ai.validation.enabled=false",
                 "documind.security.jwt.secret=" + AbstractIntegrationTest.TEST_JWT_SECRET

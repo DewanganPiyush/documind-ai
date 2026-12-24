@@ -13,6 +13,7 @@ import org.springframework.context.annotation.Import;
  * here; it has its own unit tests ({@code AiProviderConfigValidatorTest}).
  */
 @SpringBootTest(properties = {
+        "spring.ai.model.chat=none",
         "spring.ai.model.embedding=none",
         "documind.ai.validation.enabled=false",
         "documind.scheduling.enabled=false",

@@ -32,6 +32,12 @@ public class TestcontainersConfiguration {
         return new FakeEmbeddingModel(768);
     }
 
+    /** Replaces the Ollama chat model (its auto-configuration is switched off in AbstractIntegrationTest). */
+    @Bean
+    FakeChatModel fakeChatModel() {
+        return new FakeChatModel();
+    }
+
     /** Replaces the call to Ollama's /api/tags. */
     @Bean
     @Primary
