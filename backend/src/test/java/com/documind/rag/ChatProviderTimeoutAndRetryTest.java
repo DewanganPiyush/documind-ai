@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.Prompt;
@@ -218,8 +219,9 @@ class ChatProviderTimeoutAndRetryTest {
     @Test
     void openAiChatTimeoutAbortsTricklingServer() throws Exception {
         CountDownLatch disconnected = new CountDownLatch(1);
+        AtomicInteger chunksWritten = new AtomicInteger();
         try (ServerSocket serverSocket = new ServerSocket(0, 4, InetAddress.getLoopbackAddress())) {
-            Thread serverThread = startTricklingServer(serverSocket, disconnected);
+            Thread serverThread = startTricklingServer(serverSocket, disconnected, chunksWritten);
             try {
                 String baseUrl = "http://127.0.0.1:" + serverSocket.getLocalPort() + "/v1";
                 openAiRunner.withUserConfiguration(TimeoutProbeConfig.class)
@@ -230,13 +232,15 @@ class ChatProviderTimeoutAndRetryTest {
                         .run(context -> {
                             TimeoutProbeConfig.reset();
                             OpenAiChatModel model = context.getBean(OpenAiChatModel.class);
-                            long startNanos = System.nanoTime();
                             assertThatThrownBy(() -> model.call("trickle"))
                                     .isInstanceOf(RuntimeException.class);
-                            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+                            long httpStartNanos = TimeoutProbeConfig.HTTP_STARTED_NANOS.get();
+                            assertThat(httpStartNanos).isPositive();
+                            long httpElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - httpStartNanos);
                             assertThat(TimeoutProbeConfig.CALL_TIMEOUT_MS.get()).isEqualTo(400);
                             assertThat(TimeoutProbeConfig.READ_TIMEOUT_MS.get()).isEqualTo(400);
-                            assertThat(elapsedMs).isLessThan(5000L);
+                            assertThat(httpElapsedMs).isLessThan(5000L);
+                            assertThat(chunksWritten.get()).isLessThan(100);
                         });
                 assertThat(disconnected.await(2, TimeUnit.SECONDS)).isTrue();
             } finally {
@@ -247,6 +251,11 @@ class ChatProviderTimeoutAndRetryTest {
     }
 
     private static Thread startTricklingServer(ServerSocket serverSocket, CountDownLatch disconnected) {
+        return startTricklingServer(serverSocket, disconnected, new AtomicInteger());
+    }
+
+    private static Thread startTricklingServer(ServerSocket serverSocket, CountDownLatch disconnected,
+            AtomicInteger chunksWritten) {
         Thread serverThread = new Thread(() -> {
             try (Socket client = serverSocket.accept()) {
                 BufferedReader reader = new BufferedReader(
@@ -264,6 +273,7 @@ class ChatProviderTimeoutAndRetryTest {
                 for (int i = 0; i < 500; i++) {
                     out.write(chunk);
                     out.flush();
+                    chunksWritten.incrementAndGet();
                     Thread.sleep(40);
                 }
             } catch (IOException | InterruptedException expected) {
@@ -332,10 +342,12 @@ class ChatProviderTimeoutAndRetryTest {
     static class TimeoutProbeConfig {
         static final AtomicInteger CALL_TIMEOUT_MS = new AtomicInteger(-1);
         static final AtomicInteger READ_TIMEOUT_MS = new AtomicInteger(-1);
+        static final AtomicLong HTTP_STARTED_NANOS = new AtomicLong(-1L);
 
         static void reset() {
             CALL_TIMEOUT_MS.set(-1);
             READ_TIMEOUT_MS.set(-1);
+            HTTP_STARTED_NANOS.set(-1L);
         }
 
         @Bean
@@ -345,6 +357,7 @@ class ChatProviderTimeoutAndRetryTest {
                 CALL_TIMEOUT_MS.set(chain.call().timeout().timeoutNanos() > 0
                         ? (int) TimeUnit.NANOSECONDS.toMillis(chain.call().timeout().timeoutNanos()) : 0);
                 READ_TIMEOUT_MS.set(chain.readTimeoutMillis());
+                HTTP_STARTED_NANOS.set(System.nanoTime());
                 return chain.proceed(chain.request());
             });
         }
