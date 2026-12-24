@@ -30,6 +30,9 @@ public interface FileStorageService {
 
     /**
      * Opens a permanently stored PDF for reading. Callers must close the returned stream.
+     *
+     * @throws StoredFileNotFoundException if no file exists for {@code storageKey}
+     * @throws StorageException            on other I/O failures
      */
     InputStream openForRead(String storageKey);
 

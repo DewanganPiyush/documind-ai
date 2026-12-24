@@ -100,6 +100,16 @@ class LocalFileStorageServiceTest {
     }
 
     @Test
+    void openForReadThrowsStoredFileNotFoundForAbsentUuidKey() {
+        LocalFileStorageService service = storage();
+        String missingKey = "11111111-1111-1111-1111-111111111111.pdf";
+
+        assertThatThrownBy(() -> service.openForRead(missingKey))
+                .isInstanceOf(StoredFileNotFoundException.class)
+                .hasMessageNotContaining(tempDir.toString());
+    }
+
+    @Test
     void wrapsFilesystemWriteFailureInStorageException() throws Exception {
         // Place a regular file where tmp/ directory must be created
         Files.writeString(tempDir.resolve("tmp"), "blocking-file");

@@ -8,6 +8,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
@@ -154,6 +155,8 @@ public class LocalFileStorageService implements FileStorageService {
         Path file = resolveSafe(filesDir, storageKey, STORAGE_KEY_PATTERN, "storageKey");
         try {
             return Files.newInputStream(file);
+        } catch (NoSuchFileException e) {
+            throw new StoredFileNotFoundException("Stored PDF file not found", e);
         } catch (IOException e) {
             throw new StorageException("Failed to open stored PDF for reading", e);
         }
