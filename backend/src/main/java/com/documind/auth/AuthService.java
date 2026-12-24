@@ -4,12 +4,15 @@ import com.documind.auth.dto.LoginRequest;
 import com.documind.auth.dto.LoginResponse;
 import com.documind.auth.dto.RegisterRequest;
 import com.documind.auth.password.PasswordNormalizer;
+import com.documind.common.exception.ApiException;
+import com.documind.common.exception.ErrorCode;
 import com.documind.common.persistence.DatabaseConstraints;
 import com.documind.user.EmailNormalizer;
 import com.documind.user.Role;
 import com.documind.user.User;
 import com.documind.user.UserRepository;
 import com.documind.user.dto.UserResponse;
+import java.time.Clock;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -19,20 +22,18 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Registration and login (logout follows in a later step). */
+/** Registration, login and logout (docs/architecture.md §2.5.1). */
 @Service
 public class AuthService {
 
     static final String EMAIL_CONSTRAINT = "uk_users_email";
-
-    /** BCrypt only processes the first 72 bytes; Spring's encoder throws for longer input. */
-    static final int MAX_BCRYPT_BYTES = 72;
 
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
 
     private final UserRepository users;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final Clock clock;
 
     /**
      * Hash of a random value nobody knows, compared against when the email doesn't exist, so a login for an
@@ -40,10 +41,11 @@ public class AuthService {
      */
     private final String dummyPasswordHash;
 
-    public AuthService(UserRepository users, PasswordEncoder passwordEncoder, JwtService jwtService) {
+    public AuthService(UserRepository users, PasswordEncoder passwordEncoder, JwtService jwtService, Clock clock) {
         this.users = users;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.clock = clock;
         this.dummyPasswordHash = passwordEncoder.encode("dummy-" + UUID.randomUUID());
     }
 
@@ -99,7 +101,7 @@ public class AuthService {
     public LoginResponse login(LoginRequest request) {
         String email = EmailNormalizer.normalize(request.email());
         String password = PasswordNormalizer.normalize(request.password());
-        if (PasswordNormalizer.utf8Length(password) > MAX_BCRYPT_BYTES) {
+        if (PasswordNormalizer.utf8Length(password) > PasswordNormalizer.MAX_BCRYPT_BYTES) {
             throw new InvalidCredentialsException();
         }
 
@@ -118,5 +120,21 @@ public class AuthService {
         log.info("User {} logged in (jti {})", user.getId(), token.tokenId());
         return new LoginResponse(token.value(), LoginResponse.BEARER, token.expiresInSeconds(),
                 LoginResponse.UserSummary.from(user));
+    }
+
+    /**
+     * Revokes every access token previously issued for the authenticated user by incrementing
+     * {@code token_version} atomically in PostgreSQL (no JWT blacklist table in v1).
+     *
+     * @param authenticatedUserId the ID from the security context, never from the request
+     * @throws ApiException {@code 401 TOKEN_REVOKED} if the account no longer exists
+     */
+    @Transactional
+    public void logout(UUID authenticatedUserId) {
+        int updated = users.incrementTokenVersion(authenticatedUserId, clock.instant());
+        if (updated == 0) {
+            throw new ApiException(ErrorCode.TOKEN_REVOKED);
+        }
+        log.info("User {} logged out", authenticatedUserId);
     }
 }

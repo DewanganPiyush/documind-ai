@@ -16,12 +16,16 @@ import static org.mockito.Mockito.when;
 import com.documind.auth.dto.LoginRequest;
 import com.documind.auth.dto.LoginResponse;
 import com.documind.auth.dto.RegisterRequest;
+import com.documind.common.exception.ApiException;
 import com.documind.common.exception.ErrorCode;
 import com.documind.user.Role;
 import com.documind.user.User;
 import com.documind.user.UserRepository;
 import com.documind.user.dto.UserResponse;
 import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -32,22 +36,24 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
-/** Registration and login rules without Spring or a database. */
+/** Registration, login and logout rules without Spring or a database. */
 class AuthServiceTest {
 
     private static final String DUMMY_HASH = "$2a$10$dummy";
     private static final String USER_HASH = "$2a$10$user";
     private static final UUID USER_ID = UUID.fromString("7b1e2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d");
+    private static final Instant NOW = Instant.parse("2026-12-24T04:00:00Z");
 
     private final UserRepository users = mock(UserRepository.class);
     private final PasswordEncoder encoder = mock(PasswordEncoder.class);
     private final JwtService jwtService = mock(JwtService.class);
+    private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
     private AuthService service;
 
     @BeforeEach
     void createService() {
         when(encoder.encode(startsWith("dummy-"))).thenReturn(DUMMY_HASH);
-        service = new AuthService(users, encoder, jwtService);
+        service = new AuthService(users, encoder, jwtService, clock);
         clearInvocations(encoder);                       // ignore the dummy-hash computation in the constructor
     }
 
@@ -220,6 +226,28 @@ class AuthServiceTest {
     @Test
     void theLoginRequestNeverPrintsThePassword() {
         assertThat(new LoginRequest("p@example.com", "Str0ngPass!").toString()).doesNotContain("Str0ngPass!");
+    }
+
+    // --- logout -----------------------------------------------------------------------------------------------
+
+    @Test
+    void logoutIncrementsTokenVersionAtomicallyWithCurrentTimestamp() {
+        when(users.incrementTokenVersion(USER_ID, NOW)).thenReturn(1);
+
+        service.logout(USER_ID);
+
+        verify(users).incrementTokenVersion(USER_ID, NOW);
+        verifyNoInteractions(encoder, jwtService);
+    }
+
+    @Test
+    void logoutThrowsTokenRevokedWhenUserNoLongerExists() {
+        when(users.incrementTokenVersion(USER_ID, NOW)).thenReturn(0);
+
+        ApiException e = catchThrowableOfType(ApiException.class, () -> service.logout(USER_ID));
+
+        assertThat(e.errorCode()).isEqualTo(ErrorCode.TOKEN_REVOKED);
+        verifyNoInteractions(encoder, jwtService);
     }
 
     // --- helpers ----------------------------------------------------------------------------------------------

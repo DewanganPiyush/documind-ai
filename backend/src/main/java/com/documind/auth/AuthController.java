@@ -3,16 +3,19 @@ package com.documind.auth;
 import com.documind.auth.dto.LoginRequest;
 import com.documind.auth.dto.LoginResponse;
 import com.documind.auth.dto.RegisterRequest;
+import com.documind.common.exception.ApiException;
+import com.documind.common.exception.ErrorCode;
 import com.documind.user.dto.UserResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Public authentication endpoints (docs/api-documentation.md §6.2). Only HTTP concerns; logic in the service. */
+/** Authentication endpoints (docs/api-documentation.md §6.2). Only HTTP concerns; logic in the service. */
 @RestController
 @RequestMapping(AuthEndpoints.BASE_PATH)
 public class AuthController {
@@ -37,5 +40,15 @@ public class AuthController {
     @PostMapping("/login")
     public LoginResponse login(@Valid @RequestBody LoginRequest request) {
         return authService.login(request);
+    }
+
+    /** {@code 204} after incrementing {@code token_version}; {@code 401} without a valid token. */
+    @PostMapping("/logout")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void logout(@AuthenticationPrincipal AuthenticatedUser me) {
+        if (me == null) {
+            throw new ApiException(ErrorCode.AUTHENTICATION_REQUIRED);
+        }
+        authService.logout(me.id());
     }
 }

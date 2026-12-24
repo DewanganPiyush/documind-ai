@@ -17,7 +17,6 @@ import java.util.List;
 public class BcryptSafePasswordValidator implements ConstraintValidator<BcryptSafePassword, String> {
 
     static final int MIN_CODE_POINTS = 8;
-    static final int MAX_UTF8_BYTES = 72;
 
     public static final String TOO_SHORT = "Password must be at least 8 characters long";
     public static final String NO_LETTER = "Password must contain at least one letter";
@@ -59,7 +58,7 @@ public class BcryptSafePasswordValidator implements ConstraintValidator<BcryptSa
         if (password.codePoints().noneMatch(Character::isDigit)) {
             violations.add(NO_DIGIT);
         }
-        if (PasswordNormalizer.utf8Length(password) > MAX_UTF8_BYTES) {
+        if (PasswordNormalizer.utf8Length(password) > PasswordNormalizer.MAX_BCRYPT_BYTES) {
             violations.add(TOO_LONG);
         }
         return violations;

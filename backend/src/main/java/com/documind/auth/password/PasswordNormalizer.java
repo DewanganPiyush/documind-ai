@@ -13,6 +13,9 @@ import java.text.Normalizer;
  */
 public final class PasswordNormalizer {
 
+    /** BCrypt only processes the first 72 UTF-8 bytes; Spring's encoder throws for longer input. */
+    public static final int MAX_BCRYPT_BYTES = 72;
+
     private PasswordNormalizer() {
     }
 

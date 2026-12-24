@@ -10,7 +10,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.documind.auth.password.BcryptSafePasswordValidator;
 import com.documind.support.AbstractIntegrationTest;
+import java.sql.Timestamp;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,14 +32,16 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * {@code POST /api/v1/auth/register} and {@code POST /api/v1/auth/login} end to end: HTTP, validation, security
- * rules, JWT and the real database.
+ * {@code POST /api/v1/auth/register}, {@code POST /api/v1/auth/login} and {@code POST /api/v1/auth/logout} end
+ * to end: HTTP, validation, security rules, JWT and the real database.
  */
 @AutoConfigureMockMvc
 class AuthControllerIT extends AbstractIntegrationTest {
 
     private static final String REGISTER = "/api/v1/auth/register";
     private static final String LOGIN = "/api/v1/auth/login";
+    private static final String LOGOUT = "/api/v1/auth/logout";
+    private static final String ME = "/api/v1/users/me";
     private static final String PASSWORD = "Str0ngPass!";
 
     @Autowired
@@ -290,6 +294,108 @@ class AuthControllerIT extends AbstractIntegrationTest {
         mvc.perform(get(LOGIN))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.errorCode").value("AUTHENTICATION_REQUIRED"));
+    }
+
+    // --- logout -----------------------------------------------------------------------------------------------
+
+    @Test
+    void logoutReturns204IncrementsTokenVersionOnceAndRevokesCurrentToken() throws Exception {
+        String email = uniqueEmail();
+        String userId = registerUser("Logout User", email, PASSWORD);
+        String token = accessToken(login(email, PASSWORD).andExpect(status().isOk()).andReturn());
+
+        Map<String, Object> before = jdbc.queryForMap(
+                "SELECT token_version, updated_at FROM users WHERE id = ?::uuid", userId);
+        assertThat(before.get("token_version")).isEqualTo(0);
+        Instant updatedAtBefore = ((Timestamp) before.get("updated_at")).toInstant();
+
+        mvc.perform(post(LOGOUT).header("Authorization", "Bearer " + token))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+
+        Map<String, Object> after = jdbc.queryForMap(
+                "SELECT token_version, updated_at FROM users WHERE id = ?::uuid", userId);
+        assertThat(after.get("token_version")).isEqualTo(1);
+        assertThat(((Timestamp) after.get("updated_at")).toInstant()).isAfterOrEqualTo(updatedAtBefore);
+
+        mvc.perform(get(ME).header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("TOKEN_REVOKED"));
+
+        mvc.perform(post(LOGOUT).header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("TOKEN_REVOKED"));
+
+        Integer version = jdbc.queryForObject(
+                "SELECT token_version FROM users WHERE id = ?::uuid", Integer.class, userId);
+        assertThat(version).isEqualTo(1);
+    }
+
+    @Test
+    void logoutInvalidatesAllPreviouslyIssuedTokensForTheUser() throws Exception {
+        String email = uniqueEmail();
+        registerUser("Multi Session", email, PASSWORD);
+        String token1 = accessToken(login(email, PASSWORD).andExpect(status().isOk()).andReturn());
+        String token2 = accessToken(login(email, PASSWORD).andExpect(status().isOk()).andReturn());
+
+        mvc.perform(get(ME).header("Authorization", "Bearer " + token1)).andExpect(status().isOk());
+        mvc.perform(get(ME).header("Authorization", "Bearer " + token2)).andExpect(status().isOk());
+
+        mvc.perform(post(LOGOUT).header("Authorization", "Bearer " + token1)).andExpect(status().isNoContent());
+
+        mvc.perform(get(ME).header("Authorization", "Bearer " + token1))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("TOKEN_REVOKED"));
+        mvc.perform(get(ME).header("Authorization", "Bearer " + token2))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("TOKEN_REVOKED"));
+    }
+
+    @Test
+    void aNewLoginAfterLogoutIssuesAWorkingTokenWithTheNewVersion() throws Exception {
+        String email = uniqueEmail();
+        registerUser("Re Login", email, PASSWORD);
+        String firstToken = accessToken(login(email, PASSWORD).andExpect(status().isOk()).andReturn());
+
+        mvc.perform(post(LOGOUT).header("Authorization", "Bearer " + firstToken)).andExpect(status().isNoContent());
+
+        String secondToken = accessToken(login(email, PASSWORD).andExpect(status().isOk()).andReturn());
+        Jwt jwt = jwtDecoder.decode(secondToken);
+        assertThat(((Number) jwt.getClaim("ver")).intValue()).isEqualTo(1);
+        mvc.perform(get(ME).header("Authorization", "Bearer " + secondToken)).andExpect(status().isOk());
+    }
+
+    @Test
+    void logoutWithoutAuthenticationReturns401() throws Exception {
+        mvc.perform(post(LOGOUT))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("AUTHENTICATION_REQUIRED"));
+    }
+
+    @Test
+    void logoutOnlyRevokesTheAuthenticatedCallerEvenIfAnotherIdIsSupplied() throws Exception {
+        String aliceEmail = uniqueEmail();
+        String bobEmail = uniqueEmail();
+        registerUser("Alice", aliceEmail, PASSWORD);
+        String bobId = registerUser("Bob", bobEmail, PASSWORD);
+        String aliceToken = accessToken(login(aliceEmail, PASSWORD).andExpect(status().isOk()).andReturn());
+        String bobToken = accessToken(login(bobEmail, PASSWORD).andExpect(status().isOk()).andReturn());
+
+        mvc.perform(post(LOGOUT)
+                        .param("userId", bobId)
+                        .param("id", bobId)
+                        .header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isNoContent());
+
+        mvc.perform(get(ME).header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("TOKEN_REVOKED"));
+        mvc.perform(get(ME).header("Authorization", "Bearer " + bobToken)).andExpect(status().isOk());
+        Integer bobVersion = jdbc.queryForObject(
+                "SELECT token_version FROM users WHERE id = ?::uuid", Integer.class, bobId);
+        assertThat(bobVersion).isZero();
     }
 
     // --- helpers ----------------------------------------------------------------------------------------------
