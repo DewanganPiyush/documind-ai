@@ -45,6 +45,19 @@ class SecurityConfigIT extends AbstractIntegrationTest {
         mvc.perform(get(path).with(user("admin").roles("ADMIN"))).andExpect(status().isForbidden());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"/actuator/env", "/actuator/beans"})
+    void nonAllowlistedActuatorEndpointsAreDeniedForRegularUsers(String path) throws Exception {
+        mvc.perform(get(path).with(user("user").roles("USER"))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void infoRequiresAdminRole() throws Exception {
+        mvc.perform(get("/actuator/info")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/actuator/info").with(user("user").roles("USER"))).andExpect(status().isForbidden());
+        mvc.perform(get("/actuator/info").with(user("admin").roles("ADMIN"))).andExpect(status().isOk());
+    }
+
     @Test
     void metricsRequireAdminRole() throws Exception {
         mvc.perform(get("/actuator/metrics")).andExpect(status().isUnauthorized());
