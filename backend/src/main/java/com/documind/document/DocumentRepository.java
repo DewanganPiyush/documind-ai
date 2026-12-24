@@ -20,6 +20,12 @@ public interface DocumentRepository extends JpaRepository<Document, UUID> {
 
     Optional<Document> findByUserIdAndContentHash(UUID userId, String contentHash);
 
+    /**
+     * Internal lookup by server-generated UUID storage key, used only by {@link UploadOutcomeVerifier} to
+     * confirm an ambiguous upload commit. Never expose or call directly from user-facing endpoints.
+     */
+    Optional<Document> findByStorageKey(String storageKey);
+
     Page<Document> findByUserId(UUID userId, Pageable pageable);
 
     Page<Document> findByUserIdAndStatus(UUID userId, DocumentStatus status, Pageable pageable);
