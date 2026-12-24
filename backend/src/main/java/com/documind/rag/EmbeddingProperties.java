@@ -17,6 +17,7 @@ import org.springframework.validation.annotation.Validated;
  * @param dimensions     expected vector size; must match the {@code document_chunks.embedding} column
  * @param documentPrefix task prefix applied to document text before embedding (may be empty)
  * @param queryPrefix    task prefix applied to questions before embedding (may be empty)
+ * @param batchSize      number of chunks sent per embedding request (default {@code 32})
  * @param probe          startup probe settings
  */
 @Validated
@@ -26,6 +27,7 @@ public record EmbeddingProperties(
         @Positive int dimensions,
         String documentPrefix,
         String queryPrefix,
+        @Min(1) @Max(256) int batchSize,
         @Valid @NotNull Probe probe) {
 
     /**

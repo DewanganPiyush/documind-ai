@@ -118,7 +118,7 @@ class EmbeddingCompatibilityValidatorTest {
     private EmbeddingCompatibilityValidator validator(int dimensions, String docPrefix, String queryPrefix) {
         return new EmbeddingCompatibilityValidator(model, repository, resolver,
                 new AiProperties("ollama", "ollama"),
-                new EmbeddingProperties("nomic-embed-text", dimensions, docPrefix, queryPrefix,
+                new EmbeddingProperties("nomic-embed-text", dimensions, docPrefix, queryPrefix, 32,
                         new EmbeddingProperties.Probe(3, Duration.ofMillis(10))),
                 sleeps::add);
     }

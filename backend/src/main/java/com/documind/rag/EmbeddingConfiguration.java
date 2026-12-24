@@ -3,7 +3,9 @@ package com.documind.rag;
 import java.time.Duration;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.ai.retry.autoconfigure.SpringAiRetryProperties;
 import org.springframework.beans.factory.ListableBeanFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -29,6 +31,21 @@ public class EmbeddingConfiguration {
         return new EmbeddingCompatibilityValidator(embeddingModel, repository, revisionResolver, aiProperties,
                 embeddingProperties, EmbeddingCompatibilityValidator.Sleeper.threadSleeper())
                 .validateAndResolve();
+    }
+
+    @Bean
+    EmbeddingRetryPolicy embeddingRetryPolicy(ObjectProvider<SpringAiRetryProperties> retryPropertiesProvider) {
+        SpringAiRetryProperties props = retryPropertiesProvider.getIfAvailable();
+        if (props == null) {
+            return new EmbeddingRetryPolicy(2, Duration.ofSeconds(2), 2.0, Duration.ofSeconds(10),
+                    EmbeddingCompatibilityValidator.Sleeper.threadSleeper());
+        }
+        return new EmbeddingRetryPolicy(
+                props.getMaxAttempts(),
+                props.getBackoff().getInitialInterval(),
+                props.getBackoff().getMultiplier(),
+                props.getBackoff().getMaxInterval(),
+                EmbeddingCompatibilityValidator.Sleeper.threadSleeper());
     }
 
     /** After auto-configuration, exactly one chat model and one embedding model must exist. */

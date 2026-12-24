@@ -26,9 +26,20 @@ spring:
       max-file-size: ${UPLOAD_MAX_FILE_SIZE:20MB}
       # 1MB headroom above max-file-size so a true 20MB PDF plus multipart headers passes servlet parsing
       max-request-size: ${UPLOAD_MAX_REQUEST_SIZE:21MB}
+  http:
+    clients:
+      imperative:
+        # Use JDK HttpClient (supports clean future cancellation + connect/read timeouts).
+        # Reactive WebClient streaming stays on its own spring.http.clients.reactive.* settings.
+        factory: jdk
+      connect-timeout: ${AI_HTTP_CONNECT_TIMEOUT:10s}
+      read-timeout: ${AI_HTTP_READ_TIMEOUT:60s}
   ai:
     retry:
-      max-attempts: 3
+      # In Spring AI 2.1.1 this maps to RetryPolicy.Builder.maxRetries (retries AFTER the initial attempt):
+      # max-attempts: 2 => 3 total calls (2s + 4s = 6s total backoff).
+      max-attempts: 2
+      on-http-codes: [408, 429]
       backoff:
         initial-interval: 2s
         multiplier: 2
@@ -89,8 +100,13 @@ documind:
   ai:
     chat-provider: ${AI_CHAT_PROVIDER:ollama}
     embedding-provider: ${AI_EMBEDDING_PROVIDER:ollama}
+    http:
+      connect-timeout: ${AI_HTTP_CONNECT_TIMEOUT:10s}
+      read-timeout: ${AI_HTTP_READ_TIMEOUT:60s}
+      overall-timeout: ${AI_HTTP_OVERALL_TIMEOUT:60s}
   embedding:
     dimensions: ${EMBEDDING_DIMENSIONS:768}
+    batch-size: ${EMBEDDING_BATCH_SIZE:32}
     probe:
       max-attempts: 3
       initial-backoff: 2s

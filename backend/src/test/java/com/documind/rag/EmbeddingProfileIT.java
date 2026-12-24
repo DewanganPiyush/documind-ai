@@ -69,7 +69,7 @@ class EmbeddingProfileIT extends AbstractIntegrationTest {
         EmbeddingCompatibilityValidator validator = new EmbeddingCompatibilityValidator(
                 new FakeEmbeddingModel(1024), repository, (provider, model) -> Optional.empty(),
                 new AiProperties("ollama", "openai"),
-                new EmbeddingProperties("text-embedding-3-large", 1024, null, null,
+                new EmbeddingProperties("text-embedding-3-large", 1024, null, null, 32,
                         new EmbeddingProperties.Probe(1, Duration.ZERO)),
                 duration -> { });
 

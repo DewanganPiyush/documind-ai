@@ -7,6 +7,10 @@ spring:
       embedding:
         base-url: ${OPENAI_BASE_URL:https://api.openai.com}
         api-key: ${OPENAI_API_KEY:}
+        # Applied as OkHttp callTimeout/readTimeout/writeTimeout; connect timeout is enforced via interceptor.
+        timeout: ${AI_HTTP_READ_TIMEOUT:60s}
+        # SDK retries AFTER the initial call (2 => 3 total attempts; Retry-After is clamped to 8s by RetryingHttpClient).
+        max-retries: 2
         options:
           model: ${OPENAI_EMBEDDING_MODEL:}
           dimensions: ${EMBEDDING_DIMENSIONS:768}
