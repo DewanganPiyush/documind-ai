@@ -7,7 +7,7 @@
 
 | # | Area | Test type | Tooling |
 |---|------|-----------|---------|
-| 1–2 | Registration and login, including the **BCrypt byte limit**: 72 ASCII bytes accepted, 73 rejected; 24 × `€` accepted, 25 × `€` rejected; emoji; NFC and NFD input log in with the same password; an over-long login password returns 401, not 500 | Service unit + MockMvc integration | Mockito, Testcontainers |
+| 1–2 | Registration and login, including the **BCrypt byte limit** at exactly 72 bytes: `a1` + 70 ASCII, `a1b` + 23 × `€` and `a1b2` + 17 × 4-byte emoji are accepted, and each of them plus one ASCII character (73 bytes) is rejected; the **letter and digit rules**: 7 code points, no letter and no digit are each rejected; NFC and NFD input log in with the same password; a new password equal to the current one is rejected; an over-long login password returns 401, not 500 | Service unit + MockMvc integration | Mockito, Testcontainers |
 | 3 | JWT validation (valid, expired, tampered, revoked version) | Unit | JUnit |
 | 4 | PDF upload (valid, non-PDF renamed `.pdf`, too large, duplicate) | MockMvc integration | Testcontainers |
 | 5 | Text extraction (multi-page, empty, encrypted) | Unit with PDFs **generated in the test** by PDFBox | JUnit |

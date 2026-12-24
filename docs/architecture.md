@@ -567,7 +567,7 @@ All secrets come from env vars, a git-ignored `.env` file, and a committed `.env
 | `STORAGE_ORPHAN_DELETE_ENABLED` | true | `false` = report only (dry run) |
 | `STORAGE_ORPHAN_MAX_DELETE_RATIO` | 0.5 | Mass-deletion guard: a run that would delete more than this share of files (and more than 20) deletes nothing |
 | `DB_IDLE_IN_TX_TIMEOUT` | 60s | Applied to application sessions through HikariCP `connection-init-sql` (§3.6.1) |
-| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | unset | Optional: seeds one ADMIN at startup if set |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | unset | Optional: when both are set and no user with that email exists, one ADMIN is created at startup (same password rules as registration). An existing account is never changed, and the password is never logged. |
 
 > [!IMPORTANT]
 > **Embedding consistency rule:** documents and questions must be embedded by the **same model**. If you change the embedding model, existing documents have to be reprocessed. This is now **enforced**, not just documented: startup validation, the embedding-profile search filter and the `reindexRequired` flag (§4.6).

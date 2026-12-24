@@ -75,10 +75,10 @@
 ```
 Validation: name 2–100 chars, valid email, and a password that meets **all** of these rules:
 - **At least 8 characters** (counted as Unicode code points), including at least one letter and one digit.
-- **At most 72 bytes in UTF-8**, which isn't the same as 72 characters. BCrypt only processes the first 72 bytes, and Spring Security's `BCryptPasswordEncoder` throws an error for longer input rather than truncating it silently. ASCII characters take 1 byte, `é` takes 2, `€` takes 3 and most emoji take 4. So 24 × `€` (72 bytes) is accepted, but 25 × `€` (75 bytes, only 25 characters) is rejected.
+- **At most 72 bytes in UTF-8**, which isn't the same as 72 characters. BCrypt only processes the first 72 bytes, and Spring Security's `BCryptPasswordEncoder` throws an error for longer input rather than truncating it silently. ASCII characters take 1 byte, `é` takes 2, `€` takes 3 and most emoji take 4. So `a1b` + 23 × `€` (26 characters, 72 bytes) is accepted, but adding one more ASCII character (27 characters, 73 bytes) is rejected. The letter and digit rules still apply: a password made only of `€` signs or emoji is rejected however short it is.
 - The password is **normalised to Unicode NFC first**, at registration and at login, so the same password typed on different keyboards or operating systems produces the same bytes and the same hash. The byte limit is checked on the normalised form.
 - A custom Bean Validation constraint, `@BcryptSafePassword`, enforces these rules and returns a clear field error (`400 VALIDATION_FAILED`): "Password must be at most 72 bytes in UTF-8 (fewer characters if it contains accented letters or emoji)". The encoder never receives invalid input, so it can't cause a 500.
-- The same rules apply to the new password in `PUT /users/me/password`. At login, an over-long password gets the generic `401 INVALID_CREDENTIALS` without ever reaching the encoder.
+- The same rules apply to the new password in `PUT /users/me/password`, and the new password must differ from the current one (compared after NFC normalisation; otherwise `400 VALIDATION_FAILED` on `newPassword`). At login, an over-long password gets the generic `401 INVALID_CREDENTIALS` without ever reaching the encoder.
 - The frontend mirrors the byte check with `new TextEncoder().encode(password.normalize('NFC')).length`. That's only for user experience; the server decides.
 
 **POST `/auth/login`** → `200`
