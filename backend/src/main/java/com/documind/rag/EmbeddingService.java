@@ -39,6 +39,14 @@ public class EmbeddingService {
      * (default 32), returning vectors in the exact same order as {@code texts}.
      */
     public List<float[]> embedDocuments(List<String> texts) {
+        return embedDocuments(texts, null);
+    }
+
+    /**
+     * Generates validated embeddings in batches and optionally invokes {@code onBatchComplete} after each batch
+     * finishes (outside any catch block so caller exceptions such as {@code LeaseLostException} abort immediately).
+     */
+    public List<float[]> embedDocuments(List<String> texts, Runnable onBatchComplete) {
         Objects.requireNonNull(texts, "texts must not be null");
         if (texts.isEmpty()) {
             return List.of();
@@ -60,6 +68,9 @@ public class EmbeddingService {
             int end = Math.min(start + batchSize, prefixed.size());
             List<String> batch = prefixed.subList(start, end);
             allVectors.addAll(embedBatch(batch, profile));
+            if (onBatchComplete != null) {
+                onBatchComplete.run();
+            }
         }
         return List.copyOf(allVectors);
     }

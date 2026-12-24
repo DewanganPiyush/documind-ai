@@ -165,7 +165,16 @@ class DocumentUploadIT extends AbstractIntegrationTest {
                 .andReturn();
 
         UUID docId = UUID.fromString(jsonMapper.readTree(ok.getResponse().getContentAsString()).get("id").asString());
-        Document saved = documents.findByIdAndUserId(docId, UUID.fromString(user.id())).orElseThrow();
+        UUID userId = UUID.fromString(user.id());
+        // Wait for the async worker to release the 19.5 MB file before deleting it (Windows file locking).
+        long deadline = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos();
+        Document saved = documents.findByIdAndUserId(docId, userId).orElseThrow();
+        while (System.nanoTime() < deadline
+                && saved.getStatus() != DocumentStatus.COMPLETED
+                && saved.getStatus() != DocumentStatus.FAILED) {
+            Thread.sleep(25);
+            saved = documents.findByIdAndUserId(docId, userId).orElseThrow();
+        }
         Files.deleteIfExists(testStorageRoot.resolve("files").resolve(saved.getStorageKey()));
     }
 

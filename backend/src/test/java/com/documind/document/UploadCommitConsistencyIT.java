@@ -16,7 +16,13 @@ import com.documind.user.UserRepository;
 import com.zaxxer.hikari.HikariDataSource;
 import io.micrometer.core.instrument.MeterRegistry;
 import javax.sql.DataSource;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -74,6 +80,7 @@ import org.testcontainers.utility.DockerImageName;
 @SpringBootTest(properties = {
         "spring.ai.model.embedding=none",
         "documind.ai.validation.enabled=false",
+        "documind.scheduling.enabled=false",
         "documind.security.jwt.secret=" + AbstractIntegrationTest.TEST_JWT_SECRET,
         "spring.datasource.hikari.connection-timeout=1500",
         "spring.datasource.hikari.maximum-pool-size=6"
@@ -154,15 +161,17 @@ class UploadCommitConsistencyIT {
     }
 
     @Test
-    void a1CommittedButConfirmationLostKeepsFileAndReturns202Response() throws IOException {
+    void a1CommittedButConfirmationLostKeepsFileAndReturns202Response() throws Exception {
         User owner = saveUser();
         double before = counter("committed");
         faultController.failNextCommitWith(CommitFaultMode.COMMIT_THEN_THROW);
 
-        DocumentUploadResponse response = uploadService.upload(owner.getId(), uniquePdf("a1"), "trace-a1");
+        DocumentUploadResponse response = uploadService.upload(owner.getId(), validTextPdf("a1"), "trace-a1");
 
         assertThat(response.id()).isNotNull();
-        assertThat(documents.findByIdAndUserId(response.id(), owner.getId())).isPresent();
+        Document completed = awaitTerminalStatus(response.id(), owner.getId());
+        assertThat(completed.getStatus()).isEqualTo(DocumentStatus.COMPLETED);
+        assertThat(completed.getChunkCount()).isNotNull().isGreaterThanOrEqualTo(1);
         assertThat(countStoredFiles()).isEqualTo(1);
         assertThat(counter("committed")).isEqualTo(before + 1.0);
     }
@@ -288,6 +297,8 @@ class UploadCommitConsistencyIT {
         assertThat(counter("committed")).isEqualTo(committedBefore);
         assertThat(counter("absent")).isEqualTo(absentBefore);
         assertThat(counter("unknown")).isEqualTo(unknownBefore);
+        // Let the winner's background task finish before @BeforeEach clears documents and files.
+        awaitTerminalStatus(succeeded.get().id(), owner.getId());
     }
 
     @Test
@@ -360,6 +371,36 @@ class UploadCommitConsistencyIT {
             ps.setString(2, storageKey);
             ps.setString(3, hash);
             ps.executeUpdate();
+        }
+    }
+
+    private Document awaitTerminalStatus(UUID documentId, UUID userId) throws InterruptedException {
+        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        Document latest = null;
+        while (System.nanoTime() < deadline) {
+            latest = documents.findByIdAndUserId(documentId, userId).orElse(null);
+            if (latest != null && (latest.getStatus() == DocumentStatus.COMPLETED
+                    || latest.getStatus() == DocumentStatus.FAILED)) {
+                return latest;
+            }
+            Thread.sleep(25);
+        }
+        throw new AssertionError("Document " + documentId + " did not reach terminal state; last=" + latest);
+    }
+
+    private static MockMultipartFile validTextPdf(String label) throws IOException {
+        try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            PDPage page = new PDPage();
+            doc.addPage(page);
+            try (PDPageContentStream content = new PDPageContentStream(doc, page)) {
+                content.beginText();
+                content.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 12);
+                content.newLineAtOffset(50, 700);
+                content.showText("DocuMind commit recovery test " + label + " " + UUID.randomUUID());
+                content.endText();
+            }
+            doc.save(out);
+            return new MockMultipartFile("file", label + ".pdf", "application/pdf", out.toByteArray());
         }
     }
 

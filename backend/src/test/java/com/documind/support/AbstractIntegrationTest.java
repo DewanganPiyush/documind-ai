@@ -15,6 +15,7 @@ import org.springframework.context.annotation.Import;
 @SpringBootTest(properties = {
         "spring.ai.model.embedding=none",
         "documind.ai.validation.enabled=false",
+        "documind.scheduling.enabled=false",
         "documind.security.jwt.secret=" + AbstractIntegrationTest.TEST_JWT_SECRET,
         "documind.storage.path=${java.io.tmpdir}/documind-test-storage"
 })

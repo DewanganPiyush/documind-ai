@@ -10,6 +10,7 @@ import com.documind.document.dto.DocumentUploadResponse;
 import com.documind.document.storage.FileStorageService;
 import com.documind.document.storage.StagedUpload;
 import com.documind.document.storage.StorageException;
+import com.documind.ingestion.DocumentProcessingDispatcher;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.OffsetDateTime;
@@ -48,11 +49,12 @@ public class DocumentUploadService {
     private final TransactionTemplate writeTx;
     private final ApplicationEventPublisher eventPublisher;
     private final UploadOutcomeVerifier outcomeVerifier;
+    private final DocumentProcessingDispatcher processingDispatcher;
 
     public DocumentUploadService(UploadValidator validator, UploadProperties uploadProperties,
             FileStorageService fileStorage, DocumentRepository documents, JdbcTemplate jdbc,
             PlatformTransactionManager transactionManager, ApplicationEventPublisher eventPublisher,
-            UploadOutcomeVerifier outcomeVerifier) {
+            UploadOutcomeVerifier outcomeVerifier, DocumentProcessingDispatcher processingDispatcher) {
         this.validator = validator;
         this.uploadProperties = uploadProperties;
         this.fileStorage = fileStorage;
@@ -61,6 +63,7 @@ public class DocumentUploadService {
         this.writeTx = new TransactionTemplate(transactionManager);
         this.eventPublisher = eventPublisher;
         this.outcomeVerifier = outcomeVerifier;
+        this.processingDispatcher = processingDispatcher;
     }
 
     public DocumentUploadResponse upload(UUID userId, MultipartFile file, String traceId) {
@@ -141,8 +144,8 @@ public class DocumentUploadService {
         return switch (result) {
             case Committed committed -> {
                 Document doc = committed.document();
-                // Checkpoint 6 will explicitly dispatch async processing here because the AFTER_COMMIT event
-                // did not fire when commit threw.
+                // Explicitly dispatch because the AFTER_COMMIT event did not fire when commit threw.
+                processingDispatcher.submit(doc.getId(), traceId);
                 log.info("Ambiguous upload commit confirmed committed: document={} user={}", doc.getId(), userId);
                 yield DocumentUploadResponse.from(doc);
             }

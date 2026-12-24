@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -18,6 +19,7 @@ import com.documind.document.dto.DocumentUploadResponse;
 import com.documind.document.storage.FileStorageService;
 import com.documind.document.storage.StagedUpload;
 import com.documind.document.storage.StorageException;
+import com.documind.ingestion.DocumentProcessingDispatcher;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
@@ -53,6 +55,7 @@ class DocumentUploadServiceTest {
     private PlatformTransactionManager txManager;
     private ApplicationEventPublisher eventPublisher;
     private UploadOutcomeVerifier verifier;
+    private DocumentProcessingDispatcher dispatcher;
     private DocumentUploadService service;
 
     @BeforeEach
@@ -64,13 +67,14 @@ class DocumentUploadServiceTest {
         txManager = mock(PlatformTransactionManager.class);
         eventPublisher = mock(ApplicationEventPublisher.class);
         verifier = mock(UploadOutcomeVerifier.class);
+        dispatcher = mock(DocumentProcessingDispatcher.class);
 
         when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         when(jdbc.queryForObject(anyString(), any(RowMapper.class)))
                 .thenReturn(new PgSessionIdentity(42, OffsetDateTime.now()));
 
         service = new DocumentUploadService(new UploadValidator(uploadProps), uploadProps, fileStorage,
-                documents, jdbc, txManager, eventPublisher, verifier);
+                documents, jdbc, txManager, eventPublisher, verifier, dispatcher);
     }
 
     @Test
@@ -88,6 +92,7 @@ class DocumentUploadServiceTest {
         assertThat(response.status()).isEqualTo(DocumentStatus.UPLOADED);
         verify(eventPublisher).publishEvent(new DocumentUploadedEvent(DOC_ID, USER_ID, "trace-1"));
         verifyNoInteractions(verifier);
+        verifyNoInteractions(dispatcher);
     }
 
     @Test
@@ -175,15 +180,18 @@ class DocumentUploadServiceTest {
         when(verifier.verify(anyString(), any())).thenReturn(new Committed(saved));
         assertThat(service.upload(USER_ID, validFile(), "trace-1").id()).isEqualTo(DOC_ID);
         verify(fileStorage, never()).deleteIfExists(STORAGE_KEY);
+        verify(dispatcher).submit(DOC_ID, "trace-1");
 
         when(verifier.verify(anyString(), any())).thenReturn(new Absent());
         assertThatThrownBy(() -> service.upload(USER_ID, validFile(), "trace-1"))
                 .isInstanceOf(UploadFailedException.class);
         verify(fileStorage).deleteIfExists(STORAGE_KEY);
+        verify(dispatcher, times(1)).submit(any(), anyString());
 
         when(verifier.verify(anyString(), any())).thenReturn(new Unknown());
         assertThatThrownBy(() -> service.upload(USER_ID, validFile(), "trace-1"))
                 .isInstanceOf(UploadOutcomeUnknownException.class);
+        verify(dispatcher, times(1)).submit(any(), anyString());
     }
 
     private static MockMultipartFile validFile() {

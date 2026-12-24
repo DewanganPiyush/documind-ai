@@ -122,6 +122,9 @@ documind:
   chunking:
     size: ${CHUNK_SIZE:1000}
     overlap: ${CHUNK_OVERLAP:200}
+  scheduling:
+    # Disabled in deterministic integration tests so recovery runs only when triggered explicitly.
+    enabled: ${SCHEDULING_ENABLED:true}
   processing:
     lease-duration: ${PROCESSING_LEASE_DURATION:5m}
     heartbeat-min-interval: ${PROCESSING_HEARTBEAT_MIN_INTERVAL:15s}
@@ -129,3 +132,8 @@ documind:
     max-duration: ${PROCESSING_MAX_DURATION:30m}
     recovery-interval: ${PROCESSING_RECOVERY_INTERVAL:60s}
     stale-upload-age: ${PROCESSING_STALE_UPLOAD_AGE:2m}
+    executor:
+      core-pool-size: ${PROCESSING_EXECUTOR_CORE_POOL_SIZE:2}
+      max-pool-size: ${PROCESSING_EXECUTOR_MAX_POOL_SIZE:4}
+      queue-capacity: ${PROCESSING_EXECUTOR_QUEUE_CAPACITY:50}
+      await-termination-seconds: ${PROCESSING_EXECUTOR_AWAIT_TERMINATION_SECONDS:15}
