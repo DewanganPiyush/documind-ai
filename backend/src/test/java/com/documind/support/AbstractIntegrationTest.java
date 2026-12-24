@@ -14,8 +14,16 @@ import org.springframework.context.annotation.Import;
  */
 @SpringBootTest(properties = {
         "spring.ai.model.embedding=none",
-        "documind.ai.validation.enabled=false"
+        "documind.ai.validation.enabled=false",
+        "documind.security.jwt.secret=" + AbstractIntegrationTest.TEST_JWT_SECRET
 })
 @Import(TestcontainersConfiguration.class)
 public abstract class AbstractIntegrationTest {
+
+    /**
+     * <b>Test-only</b> JWT signing key (Base64 of a 64-byte ASCII text that says so). Never used outside tests;
+     * real environments must set {@code JWT_SECRET}, e.g. from {@code openssl rand -base64 48}.
+     */
+    public static final String TEST_JWT_SECRET =
+            "dGVzdC1vbmx5LWp3dC1zZWNyZXQtZm9yLWludGVncmF0aW9uLXRlc3RzLW5ldmVyLXVzZS1pbi1wcm9kLTAwMQ==";
 }

@@ -10,7 +10,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.documind.auth.password.BcryptSafePasswordValidator;
 import com.documind.support.AbstractIntegrationTest;
+import java.time.Duration;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,17 +21,23 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** {@code POST /api/v1/auth/register} end to end: HTTP, validation, security rules and the real database. */
+/**
+ * {@code POST /api/v1/auth/register} and {@code POST /api/v1/auth/login} end to end: HTTP, validation, security
+ * rules, JWT and the real database.
+ */
 @AutoConfigureMockMvc
 class AuthControllerIT extends AbstractIntegrationTest {
 
     private static final String REGISTER = "/api/v1/auth/register";
+    private static final String LOGIN = "/api/v1/auth/login";
     private static final String PASSWORD = "Str0ngPass!";
 
     @Autowired
@@ -42,6 +51,9 @@ class AuthControllerIT extends AbstractIntegrationTest {
 
     @Autowired
     PasswordEncoder passwordEncoder;
+
+    @Autowired
+    JwtDecoder jwtDecoder;
 
     @Test
     void registrationCreatesAUserAndReturnsTheDocumentedFields() throws Exception {
@@ -157,6 +169,147 @@ class AuthControllerIT extends AbstractIntegrationTest {
                 .andExpect(status().isUnauthorized());
         mvc.perform(post(REGISTER + "/extra").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    // --- login ------------------------------------------------------------------------------------------------
+
+    @Test
+    void loginReturnsAnHs256TokenWithExactlyTheDocumentedClaims() throws Exception {
+        String email = uniqueEmail();
+        String userId = registerUser("Token Owner", email, PASSWORD);
+
+        MvcResult result = login(email, PASSWORD)
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.tokenType").value("Bearer"))
+                .andExpect(jsonPath("$.expiresIn").value(3600))
+                .andExpect(jsonPath("$.user.id").value(userId))
+                .andExpect(jsonPath("$.user.fullName").value("Token Owner"))
+                .andExpect(jsonPath("$.user.email").value(email))
+                .andExpect(jsonPath("$.user.role").value("USER"))
+                .andReturn();
+
+        JsonNode body = jsonMapper.readTree(result.getResponse().getContentAsString());
+        assertThat(body.propertyNames()).containsExactlyInAnyOrder("accessToken", "tokenType", "expiresIn", "user");
+        assertThat(body.get("user").propertyNames()).containsExactlyInAnyOrder("id", "fullName", "email", "role");
+        assertThat(result.getResponse().getHeader("Cache-Control")).contains("no-store");
+
+        Jwt jwt = jwtDecoder.decode(body.get("accessToken").asString());
+        assertThat(jwt.getHeaders()).containsEntry("alg", "HS256");
+        assertThat(jwt.getClaims().keySet()).containsExactlyInAnyOrder("sub", "ver", "iat", "exp", "iss", "jti");
+        assertThat(jwt.getSubject()).isEqualTo(userId);
+        assertThat(jwt.getClaimAsString("iss")).isEqualTo("documind");
+        assertThat(((Number) jwt.getClaim("ver")).intValue()).isZero();
+        assertThat(Duration.between(jwt.getIssuedAt(), jwt.getExpiresAt())).isEqualTo(Duration.ofMinutes(60));
+        assertThat(body.get("accessToken").asString()).doesNotContain(email);
+    }
+
+    @Test
+    void theTokenCarriesTheCurrentTokenVersionFromTheDatabase() throws Exception {
+        String email = uniqueEmail();
+        registerUser("Versioned", email, PASSWORD);
+        jdbc.update("UPDATE users SET token_version = 5 WHERE email = ?", email);
+
+        Jwt jwt = jwtDecoder.decode(accessToken(login(email, PASSWORD).andExpect(status().isOk()).andReturn()));
+
+        assertThat(((Number) jwt.getClaim("ver")).intValue()).isEqualTo(5);
+    }
+
+    @Test
+    void unknownEmailWrongPasswordAndDisabledAccountGetIdenticalResponses() throws Exception {
+        String existing = uniqueEmail();
+        registerUser("Existing", existing, PASSWORD);
+        String disabled = uniqueEmail();
+        registerUser("Disabled", disabled, PASSWORD);
+        jdbc.update("UPDATE users SET enabled = FALSE WHERE email = ?", disabled);
+
+        List<MvcResult> failures = List.of(
+                login(uniqueEmail(), PASSWORD).andReturn(),           // unknown email
+                login(existing, "Wr0ngPass!").andReturn(),            // wrong password
+                login(disabled, PASSWORD).andReturn());               // correct password, disabled account
+
+        List<Map<String, Object>> comparable = new java.util.ArrayList<>();
+        for (MvcResult failure : failures) {
+            assertThat(failure.getResponse().getStatus()).isEqualTo(401);
+            assertThat(failure.getResponse().getContentType()).startsWith(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+            Map<String, Object> body = new HashMap<>(jsonMapper.readValue(
+                    failure.getResponse().getContentAsString(), Map.class));
+            assertThat(body).containsEntry("errorCode", "INVALID_CREDENTIALS");
+            body.remove("traceId");
+            body.remove("timestamp");
+            comparable.add(body);
+        }
+        assertThat(comparable.get(1)).isEqualTo(comparable.get(0));
+        assertThat(comparable.get(2)).isEqualTo(comparable.get(0));
+    }
+
+    @Test
+    void theEmailIsCaseInsensitiveForLogin() throws Exception {
+        String email = uniqueEmail();
+        registerUser("Case", email, PASSWORD);
+
+        login("  " + email.toUpperCase() + " ", PASSWORD).andExpect(status().isOk());
+    }
+
+    @Test
+    void nfcAndNfdFormsOfThePasswordAreInterchangeable() throws Exception {
+        String nfc = "\u00E9bcdefg1";
+        String nfd = "e\u0301bcdefg1";
+        String registeredWithNfc = uniqueEmail();
+        String registeredWithNfd = uniqueEmail();
+        registerUser("NFC", registeredWithNfc, nfc);
+        registerUser("NFD", registeredWithNfd, nfd);
+
+        login(registeredWithNfc, nfd).andExpect(status().isOk());
+        login(registeredWithNfc, nfc).andExpect(status().isOk());
+        login(registeredWithNfd, nfc).andExpect(status().isOk());
+    }
+
+    @Test
+    void aLoginPasswordOver72BytesIsAGeneric401NotA500() throws Exception {
+        String email = uniqueEmail();
+        String boundary = "a1b2" + "\uD83D\uDE00".repeat(17);              // exactly 72 bytes
+        registerUser("Boundary", email, boundary);
+
+        login(email, boundary).andExpect(status().isOk());
+        login(email, boundary + "x")                                        // 73 bytes
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_CREDENTIALS"));
+    }
+
+    @Test
+    void missingLoginFieldsAreAValidationError() throws Exception {
+        mvc.perform(post(LOGIN).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.fieldErrors.length()").value(2));
+    }
+
+    @Test
+    void onlyTheExactPostLoginEndpointIsPublic() throws Exception {
+        mvc.perform(get(LOGIN))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("AUTHENTICATION_REQUIRED"));
+    }
+
+    // --- helpers ----------------------------------------------------------------------------------------------
+
+    /** Registers a user and returns its ID. */
+    private String registerUser(String fullName, String email, String password) throws Exception {
+        MvcResult result = register(Map.of("fullName", fullName, "email", email, "password", password))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return jsonMapper.readTree(result.getResponse().getContentAsString()).get("id").asString();
+    }
+
+    private ResultActions login(String email, String password) throws Exception {
+        return mvc.perform(post(LOGIN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(jsonMapper.writeValueAsString(Map.of("email", email, "password", password))));
+    }
+
+    private String accessToken(MvcResult loginResult) throws Exception {
+        return jsonMapper.readTree(loginResult.getResponse().getContentAsString()).get("accessToken").asString();
     }
 
     private ResultActions register(Map<String, ?> body) throws Exception {

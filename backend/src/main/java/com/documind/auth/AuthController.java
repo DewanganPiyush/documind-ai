@@ -1,5 +1,7 @@
 package com.documind.auth;
 
+import com.documind.auth.dto.LoginRequest;
+import com.documind.auth.dto.LoginResponse;
 import com.documind.auth.dto.RegisterRequest;
 import com.documind.user.dto.UserResponse;
 import jakarta.validation.Valid;
@@ -26,5 +28,14 @@ public class AuthController {
     @ResponseStatus(HttpStatus.CREATED)
     public UserResponse register(@Valid @RequestBody RegisterRequest request) {
         return authService.register(request);
+    }
+
+    /**
+     * {@code 200} with an access token; {@code 400 VALIDATION_FAILED} for missing fields;
+     * {@code 401 INVALID_CREDENTIALS} for every wrong credential (one generic answer, no account discovery).
+     */
+    @PostMapping("/login")
+    public LoginResponse login(@Valid @RequestBody LoginRequest request) {
+        return authService.login(request);
     }
 }

@@ -73,6 +73,13 @@ springdoc:
     path: /swagger-ui.html
 
 documind:
+  security:
+    jwt:
+      # Base64-encoded HMAC key, at least 32 bytes after decoding. Required: startup fails without it.
+      secret: ${JWT_SECRET:}
+      expiration: ${JWT_EXPIRATION_MINUTES:60}m
+      issuer: documind
+      clock-skew: 30s
   ai:
     chat-provider: ${AI_CHAT_PROVIDER:ollama}
     embedding-provider: ${AI_EMBEDDING_PROVIDER:ollama}

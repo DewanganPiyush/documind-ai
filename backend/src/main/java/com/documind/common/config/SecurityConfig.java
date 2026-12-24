@@ -1,8 +1,11 @@
 package com.documind.common.config;
 
 import com.documind.auth.AuthEndpoints;
+import com.documind.auth.JwtAuthenticationFilter;
+import com.documind.auth.JwtService;
 import com.documind.common.security.ProblemDetailAccessDeniedHandler;
 import com.documind.common.security.ProblemDetailAuthenticationEntryPoint;
+import com.documind.user.UserRepository;
 import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -12,13 +15,15 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
 import org.springframework.security.web.header.writers.StaticHeadersWriter;
 
 /**
  * Baseline security (Phase 2): stateless, Actuator allowlist with deny-by-default, CSP and security headers.
  * Phase 3a: every security error is a {@code ProblemDetail} (401 via {@link ProblemDetailAuthenticationEntryPoint},
- * 403 via {@link ProblemDetailAccessDeniedHandler}). JWT authentication follows in the next steps.
+ * 403 via {@link ProblemDetailAccessDeniedHandler}), and bearer tokens are authenticated by
+ * {@link JwtAuthenticationFilter} with a {@code token_version} check against the database (§2.5.1).
  * See docs/architecture.md, §2.5.2 and §2.5.3.
  */
 @Configuration(proxyBeanMethods = false)
@@ -60,7 +65,13 @@ public class SecurityConfig {
     @Order(2)
     SecurityFilterChain apiSecurityFilterChain(HttpSecurity http,
             ProblemDetailAuthenticationEntryPoint authenticationEntryPoint,
-            ProblemDetailAccessDeniedHandler accessDeniedHandler) throws Exception {
+            ProblemDetailAccessDeniedHandler accessDeniedHandler,
+            JwtService jwtService, UserRepository users) throws Exception {
+        // Created here, not as a @Component: Boot would also register a Filter bean as a plain servlet filter.
+        // Placed before UsernamePasswordAuthenticationFilter, i.e. before AnonymousAuthenticationFilter and
+        // ExceptionTranslationFilter, the usual slot for token filters.
+        JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(jwtService, users, authenticationEntryPoint);
+        http.addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
         http.csrf(AbstractHttpConfigurer::disable)               // stateless bearer tokens, no cookies
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
