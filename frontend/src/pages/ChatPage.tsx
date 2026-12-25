@@ -12,6 +12,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import * as conversationApi from '../api/conversationApi';
 import { getUserFriendlyErrorMessage, parseApiError, toFieldErrorMap } from '../api/errors';
 import { ChatComposer } from '../components/chat/ChatComposer';
+import { CitationPanel } from '../components/chat/CitationPanel';
 import { ConversationSidebar } from '../components/chat/ConversationSidebar';
 import { MessageBubble } from '../components/chat/MessageBubble';
 import { NewConversationModal } from '../components/chat/NewConversationModal';
@@ -24,7 +25,7 @@ import {
   Spinner,
 } from '../components/ui';
 import { useToast } from '../hooks/useToast';
-import type { ChatMessage, Conversation } from '../types';
+import type { ChatMessage, CitationSource, Conversation } from '../types';
 
 const CONVERSATIONS_PAGE_SIZE = 20;
 const MESSAGES_PAGE_SIZE = 50;
@@ -136,26 +137,50 @@ export function ChatPage() {
   const [composerError, setComposerError] = useState<string | null>(null);
   const [chatError, setChatError] = useState<ChatErrorState | null>(null);
 
+  // Selected citation for CitationPanel (cleared on conversation change/delete)
+  const [selectedCitation, setSelectedCitation] = useState<{
+    readonly messageId: string;
+    readonly source: CitationSource;
+  } | null>(null);
+
   // Delete confirmation
   const [deleteTarget, setDeleteTarget] = useState<Conversation | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const sendingRef = useRef(false);
   const sendAbortRef = useRef<AbortController | null>(null);
+  const skipNextThreadFetchIdRef = useRef<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const openDrawerButtonRef = useRef<HTMLButtonElement>(null);
+  const closeDrawerButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreDrawerFocusRef = useRef(true);
 
-  // Close mobile drawer on Escape
+  const closeMobileDrawer = useCallback((restoreFocus: boolean) => {
+    restoreDrawerFocusRef.current = restoreFocus;
+    setMobileDrawerOpen(false);
+  }, []);
+
+  // Manage mobile drawer focus and Escape dismissal
   useEffect(() => {
     if (!mobileDrawerOpen) {
       return;
     }
+    closeDrawerButtonRef.current?.focus();
+    const triggerButton = openDrawerButtonRef.current;
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        restoreDrawerFocusRef.current = true;
         setMobileDrawerOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (restoreDrawerFocusRef.current && triggerButton?.isConnected) {
+        triggerButton.focus();
+      }
+    };
   }, [mobileDrawerOpen]);
 
   // Abort in-flight question request on unmount
@@ -205,6 +230,10 @@ export function ChatPage() {
     if (!conversationId) {
       return;
     }
+    if (skipNextThreadFetchIdRef.current === conversationId) {
+      skipNextThreadFetchIdRef.current = null;
+      return;
+    }
 
     let active = true;
     const controller = new AbortController();
@@ -219,6 +248,7 @@ export function ChatPage() {
         }
         setActiveConversation(detail);
         setMessages(msgPage.content);
+        setSelectedCitation(null);
         setMessagesPage(msgPage.page);
         setMessagesLast(msgPage.last);
         setThreadNotFound(false);
@@ -289,9 +319,11 @@ export function ChatPage() {
 
   function handleConversationCreated(created: Conversation) {
     closeModal();
+    skipNextThreadFetchIdRef.current = created.id;
     setConversations((current) => [created, ...current.filter((item) => item.id !== created.id)]);
     setActiveConversation(created);
     setMessages([]);
+    setSelectedCitation(null);
     setMessagesPage(0);
     setMessagesLast(true);
     setThreadNotFound(false);
@@ -304,11 +336,12 @@ export function ChatPage() {
   }
 
   function handleSelectConversation(id: string) {
-    setMobileDrawerOpen(false);
+    closeMobileDrawer(false);
     if (id === conversationId) {
       return;
     }
     setLoadingThread(true);
+    setSelectedCitation(null);
     setThreadNotFound(false);
     setThreadError(null);
     setChatError(null);
@@ -598,6 +631,7 @@ export function ChatPage() {
       if (target.id === conversationId) {
         setActiveConversation(null);
         setMessages([]);
+        setSelectedCitation(null);
         navigate('/chat', { replace: true });
       }
     } catch (rawError: unknown) {
@@ -630,7 +664,7 @@ export function ChatPage() {
       }}
       onLoadMore={() => void handleLoadMoreSidebar()}
       onNewConversation={() => {
-        setMobileDrawerOpen(false);
+        closeMobileDrawer(false);
         setManualModalOpen(true);
       }}
       onSelectConversation={handleSelectConversation}
@@ -638,8 +672,25 @@ export function ChatPage() {
     />
   );
 
+  // Resolve citation panel strictly against an existing grounded assistant message.
+  const selectedMessage = selectedCitation
+    ? messages.find((msg) => msg.id === selectedCitation.messageId)
+    : undefined;
+  const selectedMessageSources =
+    selectedMessage && selectedMessage.role === 'ASSISTANT' && selectedMessage.answerFound !== false
+      ? (selectedMessage.sources ?? [])
+      : [];
+  const activeCitationSource =
+    selectedCitation && selectedMessageSources.length > 0
+      ? (selectedMessageSources.find((src) => src.index === selectedCitation.source.index) ?? null)
+      : null;
+
+  const handleSelectCitation = useCallback((messageId: string, source: CitationSource) => {
+    setSelectedCitation({ messageId, source });
+  }, []);
+
   return (
-    <div className="flex h-[calc(100vh-3.5rem)] overflow-hidden lg:h-screen">
+    <div className="flex h-[calc(100vh-3.5rem)] min-w-0 overflow-hidden lg:h-screen">
       {/* Desktop conversation sidebar */}
       <aside
         aria-label="Conversations sidebar"
@@ -654,19 +705,21 @@ export function ChatPage() {
           <div
             aria-hidden="true"
             className="fixed inset-0 bg-slate-900/50"
-            onClick={() => setMobileDrawerOpen(false)}
+            onClick={() => closeMobileDrawer(true)}
           />
           <aside
+            id="mobile-conversations-drawer"
             role="dialog"
             aria-modal="true"
             aria-label="Conversations"
             className="relative z-10 flex w-72 max-w-[85vw] flex-col bg-white shadow-xl"
           >
             <button
+              ref={closeDrawerButtonRef}
               type="button"
-              onClick={() => setMobileDrawerOpen(false)}
+              onClick={() => closeMobileDrawer(true)}
               aria-label="Close conversations drawer"
-              className="absolute top-3 right-3 rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              className="absolute top-3 right-3 rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
             >
               <X aria-hidden="true" className="size-4" />
             </button>
@@ -681,10 +734,16 @@ export function ChatPage() {
         <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4">
           <div className="flex min-w-0 items-center gap-2">
             <button
+              ref={openDrawerButtonRef}
               type="button"
-              onClick={() => setMobileDrawerOpen(true)}
+              onClick={() => {
+                restoreDrawerFocusRef.current = true;
+                setMobileDrawerOpen(true);
+              }}
               aria-label="Open conversations drawer"
-              className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 md:hidden"
+              aria-expanded={mobileDrawerOpen}
+              aria-controls="mobile-conversations-drawer"
+              className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 md:hidden"
             >
               <PanelLeft aria-hidden="true" className="size-5" />
             </button>
@@ -781,7 +840,13 @@ export function ChatPage() {
           </div>
         ) : (
           <>
-            <div className="flex-1 space-y-4 overflow-y-auto px-4 py-6 sm:px-6">
+            <div
+              role="log"
+              aria-live="polite"
+              aria-relevant="additions"
+              aria-label="Conversation messages"
+              className="flex-1 space-y-4 overflow-y-auto px-4 py-6 sm:px-6"
+            >
               {!messagesLast && (
                 <div className="flex justify-center">
                   <Button
@@ -806,7 +871,16 @@ export function ChatPage() {
                   }
                 />
               ) : (
-                messages.map((msg) => <MessageBubble key={msg.id} message={msg} />)
+                messages.map((msg) => (
+                  <MessageBubble
+                    key={msg.id}
+                    message={msg}
+                    selectedCitationIndex={
+                      selectedCitation?.messageId === msg.id ? selectedCitation.source.index : null
+                    }
+                    onSelectCitation={handleSelectCitation}
+                  />
+                ))
               )}
 
               {pendingQuestion && (
@@ -897,6 +971,17 @@ export function ChatPage() {
           </>
         )}
       </section>
+
+      <CitationPanel
+        source={activeCitationSource}
+        sources={selectedMessageSources}
+        onSelectSource={
+          selectedCitation
+            ? (src) => setSelectedCitation({ messageId: selectedCitation.messageId, source: src })
+            : undefined
+        }
+        onClose={() => setSelectedCitation(null)}
+      />
 
       <NewConversationModal
         open={modalOpen}

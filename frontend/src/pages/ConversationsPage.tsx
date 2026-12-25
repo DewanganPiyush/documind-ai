@@ -155,7 +155,7 @@ export function ConversationsPage() {
           action={
             <Link
               to="/chat?new=1"
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700"
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
             >
               <Plus aria-hidden="true" className="size-4" />
               New conversation
@@ -174,7 +174,7 @@ export function ConversationsPage() {
                   <div className="min-w-0 flex-1">
                     <Link
                       to={`/chat/${encodeURIComponent(conversation.id)}`}
-                      className="block truncate text-sm font-medium text-slate-900 hover:text-indigo-700"
+                      className="block truncate rounded text-sm font-medium text-slate-900 hover:text-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
                     >
                       {conversation.title}
                     </Link>
@@ -190,7 +190,7 @@ export function ConversationsPage() {
                   <div className="flex shrink-0 items-center gap-2">
                     <Link
                       to={`/chat/${encodeURIComponent(conversation.id)}`}
-                      className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
                     >
                       Open
                     </Link>

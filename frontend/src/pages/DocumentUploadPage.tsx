@@ -201,7 +201,7 @@ export function DocumentUploadPage() {
       <div>
         <Link
           to="/documents"
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"
+          className="inline-flex items-center gap-1.5 rounded text-sm font-medium text-slate-600 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
         >
           <ArrowLeft aria-hidden="true" className="size-4" />
           Back to documents

@@ -8,7 +8,7 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import type { UserSummary } from '../../types';
 
@@ -102,22 +102,39 @@ function SidebarContent({
 /** Responsive application shell: fixed left rail on desktop, accessible slide-over drawer on mobile. */
 export function AppShell({ user, onLogout, children }: AppShellProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const openButtonRef = useRef<HTMLButtonElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusOnCloseRef = useRef(true);
+
+  const closeDrawer = (restoreFocus: boolean) => {
+    restoreFocusOnCloseRef.current = restoreFocus;
+    setDrawerOpen(false);
+  };
 
   useEffect(() => {
     if (!drawerOpen) {
       return;
     }
+    closeButtonRef.current?.focus();
+    const triggerButton = openButtonRef.current;
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        restoreFocusOnCloseRef.current = true;
         setDrawerOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      if (restoreFocusOnCloseRef.current && triggerButton?.isConnected) {
+        triggerButton.focus();
+      }
+    };
   }, [drawerOpen]);
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen overflow-x-clip bg-slate-50 text-slate-900">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-indigo-600 focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-white focus:shadow-lg"
@@ -139,10 +156,15 @@ export function AppShell({ user, onLogout, children }: AppShellProps) {
           <span className="text-sm font-semibold tracking-tight text-slate-900">DocuMind AI</span>
         </div>
         <button
+          ref={openButtonRef}
           type="button"
-          onClick={() => setDrawerOpen(true)}
+          onClick={() => {
+            restoreFocusOnCloseRef.current = true;
+            setDrawerOpen(true);
+          }}
           aria-label="Open navigation menu"
           aria-expanded={drawerOpen}
+          aria-controls="mobile-navigation-drawer"
           className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
         >
           <Menu aria-hidden="true" className="size-5" />
@@ -155,17 +177,19 @@ export function AppShell({ user, onLogout, children }: AppShellProps) {
           <div
             aria-hidden="true"
             className="fixed inset-0 bg-slate-900/50"
-            onClick={() => setDrawerOpen(false)}
+            onClick={() => closeDrawer(true)}
           />
           <aside
+            id="mobile-navigation-drawer"
             role="dialog"
             aria-modal="true"
             aria-label="Navigation"
             className="relative z-10 flex w-64 max-w-[85vw] flex-col shadow-xl"
           >
             <button
+              ref={closeButtonRef}
               type="button"
-              onClick={() => setDrawerOpen(false)}
+              onClick={() => closeDrawer(true)}
               aria-label="Close navigation menu"
               className="absolute top-3 right-3 rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
             >
@@ -174,7 +198,7 @@ export function AppShell({ user, onLogout, children }: AppShellProps) {
             <SidebarContent
               user={user}
               onLogout={onLogout}
-              onNavigate={() => setDrawerOpen(false)}
+              onNavigate={() => closeDrawer(false)}
             />
           </aside>
         </div>

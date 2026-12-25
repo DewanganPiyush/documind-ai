@@ -221,7 +221,7 @@ export function DashboardPage() {
                   action={
                     <Link
                       to="/conversations"
-                      className="text-sm font-medium text-indigo-600 hover:text-indigo-700"
+                      className="rounded text-sm font-medium text-indigo-600 hover:text-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
                     >
                       View all
                     </Link>
@@ -235,7 +235,7 @@ export function DashboardPage() {
                       </p>
                       <Link
                         to="/chat"
-                        className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-indigo-600 hover:text-indigo-700"
+                        className="mt-3 inline-flex items-center gap-1.5 rounded text-sm font-medium text-indigo-600 hover:text-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
                       >
                         Start new chat
                       </Link>

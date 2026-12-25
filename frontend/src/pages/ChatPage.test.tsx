@@ -73,13 +73,16 @@ describe('ChatPage', () => {
     renderChat('/chat');
     expect(await screen.findByRole('heading', { name: 'Start a conversation' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open conversations drawer' }));
+    const openDrawerBtn = screen.getByRole('button', { name: 'Open conversations drawer' });
+    fireEvent.click(openDrawerBtn);
     expect(screen.getByRole('dialog', { name: 'Conversations' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close conversations drawer' })).toHaveFocus();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Conversations' })).not.toBeInTheDocument();
+    expect(openDrawerBtn).toHaveFocus();
   });
 
-  it('sends a question with single-flight lock, shows loading, renders answer/sources, and refreshes auto-title', async () => {
+  it('sends a question with single-flight lock, shows loading, renders interactive citations, and refreshes auto-title', async () => {
     let finishAsk: (() => void) | undefined;
     vi.mocked(conversationApi.getDetail)
       .mockResolvedValueOnce(makeConversation({ title: 'New Conversation' }))
@@ -135,8 +138,11 @@ describe('ChatPage', () => {
 
     finishAsk?.();
     expect(await screen.findByText('24 days')).toBeInTheDocument();
-    expect(screen.getByText('[1]')).toBeInTheDocument();
-    expect(screen.getByText(/Page 6/)).toBeInTheDocument();
+    const chip = screen.getByRole('button', { name: 'View source 1: handbook.pdf, Page 6' });
+    fireEvent.click(chip);
+    expect(screen.getByRole('heading', { name: 'Citation details' })).toBeInTheDocument();
+    expect(screen.getByText('Annual leave: 24 days.')).toBeInTheDocument();
+    expect(screen.getByText('88%')).toBeInTheDocument();
     await waitFor(() =>
       expect(
         screen.getByRole('heading', { name: 'What is the leave policy?' }),
@@ -144,7 +150,7 @@ describe('ChatPage', () => {
     );
   });
 
-  it('renders abstention distinctly from errors', async () => {
+  it('renders abstention distinctly from errors with zero citation chips or CitationPanel', async () => {
     vi.mocked(conversationApi.getDetail).mockResolvedValue(makeConversation({ title: 'Off topic' }));
     vi.mocked(conversationApi.getMessages).mockResolvedValue({
       content: [
@@ -152,9 +158,19 @@ describe('ChatPage', () => {
         makeMessage({
           id: 'a1',
           role: 'ASSISTANT',
-          content: 'I could not find this in your documents.',
+          content: 'I could not find this in your documents [1].',
           answerFound: false,
-          sources: [],
+          sources: [
+            {
+              index: 1,
+              documentId: 'doc-1',
+              documentName: 'handbook.pdf',
+              pageStart: 1,
+              pageEnd: 1,
+              similarity: 0.4,
+              snippet: 'Should not appear for abstention.',
+            },
+          ],
         }),
       ],
       page: 0,
@@ -166,8 +182,11 @@ describe('ChatPage', () => {
 
     renderChat('/chat/conv-1');
     expect(await screen.findByText('Not found in your documents')).toBeInTheDocument();
-    expect(screen.getByText('I could not find this in your documents.')).toBeInTheDocument();
+    expect(screen.getByText('I could not find this in your documents [1].')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /View source/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Citation details' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Should not appear for abstention.')).not.toBeInTheDocument();
   });
 
   it('preserves draft on 503, 504, and reloads history on 409 conflict', async () => {

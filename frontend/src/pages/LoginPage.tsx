@@ -193,7 +193,10 @@ export function LoginPage() {
 
       <p className="mt-6 text-center text-sm text-slate-600">
         New to DocuMind AI?{' '}
-        <Link to="/register" className="font-medium text-indigo-600 hover:text-indigo-700">
+        <Link
+          to="/register"
+          className="rounded font-medium text-indigo-600 hover:text-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+        >
           Create an account
         </Link>
       </p>

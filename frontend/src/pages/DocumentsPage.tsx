@@ -428,7 +428,7 @@ export function DocumentsPage() {
             ) : (
               <Link
                 to="/documents/upload"
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-indigo-700"
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
               >
                 <Upload aria-hidden="true" className="size-4" />
                 Upload PDF
@@ -470,7 +470,7 @@ export function DocumentsPage() {
                       <td className="max-w-xs px-4 py-3.5">
                         <Link
                           to={`/documents/${encodeURIComponent(doc.id)}`}
-                          className="block truncate font-medium text-slate-900 hover:text-indigo-700"
+                          className="block truncate rounded font-medium text-slate-900 hover:text-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
                         >
                           {doc.originalFilename}
                         </Link>
@@ -510,7 +510,7 @@ export function DocumentsPage() {
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <Link
                     to={`/documents/${encodeURIComponent(doc.id)}`}
-                    className="min-w-0 break-words text-sm font-medium text-slate-900 hover:text-indigo-700"
+                    className="min-w-0 break-words rounded text-sm font-medium text-slate-900 hover:text-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
                   >
                     {doc.originalFilename}
                   </Link>
