@@ -3,3 +3,29 @@
 @theme {
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
 }
+
+/* CSP-safe native progress bar styling (avoids inline style attributes). */
+.documind-progress {
+  appearance: none;
+  border: none;
+  border-radius: 9999px;
+  height: 0.5rem;
+  overflow: hidden;
+  background-color: var(--color-slate-200);
+}
+
+.documind-progress::-webkit-progress-bar {
+  border-radius: 9999px;
+  background-color: var(--color-slate-200);
+}
+
+.documind-progress::-webkit-progress-value {
+  border-radius: 9999px;
+  background-color: var(--color-indigo-600);
+  transition: width 150ms ease;
+}
+
+.documind-progress::-moz-progress-bar {
+  border-radius: 9999px;
+  background-color: var(--color-indigo-600);
+}
