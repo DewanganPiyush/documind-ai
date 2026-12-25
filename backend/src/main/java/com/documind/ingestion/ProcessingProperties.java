@@ -23,7 +23,7 @@ public record ProcessingProperties(
         @NotNull Duration staleUploadAge) {
 
     @AssertTrue(message = "All processing durations must be positive")
-    public boolean areDurationsPositive() {
+    public boolean isDurationsPositive() {
         return isPositiveOrNull(leaseDuration)
                 && isPositiveOrNull(heartbeatMinInterval)
                 && isPositiveOrNull(maxDuration)

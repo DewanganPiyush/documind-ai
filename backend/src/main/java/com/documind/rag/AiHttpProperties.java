@@ -21,7 +21,7 @@ public record AiHttpProperties(
         @NotNull Duration overallTimeout) {
 
     @AssertTrue(message = "All AI HTTP timeouts must be strictly positive")
-    public boolean areTimeoutsPositive() {
+    public boolean isTimeoutsPositive() {
         return isPositiveOrNull(connectTimeout)
                 && isPositiveOrNull(readTimeout)
                 && isPositiveOrNull(overallTimeout);
