@@ -29,7 +29,7 @@
         <jacocoUtArgLine/>
         <jacocoItArgLine/>
         <failsafe.groups/>
-        <failsafe.excludedGroups>eval</failsafe.excludedGroups>
+        <failsafe.excludedGroups>eval,e2e</failsafe.excludedGroups>
     </properties>
 
     <dependencyManagement>
@@ -201,6 +201,14 @@
             <id>eval</id>
             <properties>
                 <failsafe.groups>eval</failsafe.groups>
+                <failsafe.excludedGroups>__none__</failsafe.excludedGroups>
+            </properties>
+        </profile>
+        <!-- Opt-in: real local Ollama end-to-end smoke test (mvn -Pe2e verify) -->
+        <profile>
+            <id>e2e</id>
+            <properties>
+                <failsafe.groups>e2e</failsafe.groups>
                 <failsafe.excludedGroups>__none__</failsafe.excludedGroups>
             </properties>
         </profile>
