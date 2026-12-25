@@ -2,8 +2,10 @@ import { Route, Routes } from 'react-router';
 import { ProtectedRoute } from './auth/ProtectedRoute';
 import { PublicOnlyRoute } from './auth/PublicOnlyRoute';
 import { AppShell } from './components/layout/AppShell';
-import { Card, CardContent, ErrorBoundary } from './components/ui';
+import { ErrorBoundary } from './components/ui';
 import { useAuth } from './hooks/useAuth';
+import { ChatPage } from './pages/ChatPage';
+import { ConversationsPage } from './pages/ConversationsPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DocumentDetailPage } from './pages/DocumentDetailPage';
 import { DocumentsPage } from './pages/DocumentsPage';
@@ -12,25 +14,6 @@ import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { RegisterPage } from './pages/RegisterPage';
-
-interface RoutePlaceholderProps {
-  readonly title: string;
-  readonly description: string;
-}
-
-/** Minimal route placeholder replaced by real feature pages in Checkpoints 3–4. */
-function RoutePlaceholder({ title, description }: RoutePlaceholderProps) {
-  return (
-    <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
-      <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{title}</h1>
-      <Card className="mt-6">
-        <CardContent>
-          <p className="text-sm text-slate-600">{description}</p>
-        </CardContent>
-      </Card>
-    </div>
-  );
-}
 
 function AuthenticatedAppShell() {
   const { user, logout } = useAuth();
@@ -52,33 +35,9 @@ export default function App() {
             <Route path="/documents" element={<DocumentsPage />} />
             <Route path="/documents/upload" element={<DocumentUploadPage />} />
             <Route path="/documents/:documentId" element={<DocumentDetailPage />} />
-            <Route
-              path="/chat"
-              element={
-                <RoutePlaceholder
-                  title="Chat"
-                  description="AI document chat arrives in Phase 4 Checkpoint 4."
-                />
-              }
-            />
-            <Route
-              path="/chat/:conversationId"
-              element={
-                <RoutePlaceholder
-                  title="Chat"
-                  description="Conversation history and cited answers arrive in Phase 4 Checkpoint 4."
-                />
-              }
-            />
-            <Route
-              path="/conversations"
-              element={
-                <RoutePlaceholder
-                  title="Conversations"
-                  description="Conversation history management arrives in Phase 4 Checkpoint 4."
-                />
-              }
-            />
+            <Route path="/chat" element={<ChatPage />} />
+            <Route path="/chat/:conversationId" element={<ChatPage />} />
+            <Route path="/conversations" element={<ConversationsPage />} />
             <Route path="/profile" element={<ProfilePage />} />
           </Route>
         </Route>
