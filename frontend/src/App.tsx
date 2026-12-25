@@ -4,6 +4,10 @@ import { PublicOnlyRoute } from './auth/PublicOnlyRoute';
 import { AppShell } from './components/layout/AppShell';
 import { Card, CardContent, ErrorBoundary } from './components/ui';
 import { useAuth } from './hooks/useAuth';
+import { DashboardPage } from './pages/DashboardPage';
+import { DocumentDetailPage } from './pages/DocumentDetailPage';
+import { DocumentsPage } from './pages/DocumentsPage';
+import { DocumentUploadPage } from './pages/DocumentUploadPage';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { ProfilePage } from './pages/ProfilePage';
@@ -44,42 +48,10 @@ export default function App() {
 
         <Route element={<ProtectedRoute />}>
           <Route element={<AuthenticatedAppShell />}>
-            <Route
-              path="/"
-              element={
-                <RoutePlaceholder
-                  title="Dashboard"
-                  description="Overview metrics and recent conversations arrive in Phase 4 Checkpoint 3."
-                />
-              }
-            />
-            <Route
-              path="/documents"
-              element={
-                <RoutePlaceholder
-                  title="Documents"
-                  description="Document listing, status polling, reprocessing, and deletion arrive in Phase 4 Checkpoint 3."
-                />
-              }
-            />
-            <Route
-              path="/documents/upload"
-              element={
-                <RoutePlaceholder
-                  title="Upload PDF"
-                  description="PDF upload with validation and progress tracking arrives in Phase 4 Checkpoint 3."
-                />
-              }
-            />
-            <Route
-              path="/documents/:documentId"
-              element={
-                <RoutePlaceholder
-                  title="Document Details"
-                  description="Document metadata and status tracking arrive in Phase 4 Checkpoint 3."
-                />
-              }
-            />
+            <Route path="/" element={<DashboardPage />} />
+            <Route path="/documents" element={<DocumentsPage />} />
+            <Route path="/documents/upload" element={<DocumentUploadPage />} />
+            <Route path="/documents/:documentId" element={<DocumentDetailPage />} />
             <Route
               path="/chat"
               element={
