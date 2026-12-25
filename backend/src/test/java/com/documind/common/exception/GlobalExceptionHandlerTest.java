@@ -13,13 +13,28 @@ import com.documind.common.web.TraceIdFilter;
 import com.documind.document.DocumentBusyException;
 import com.documind.document.DuplicateDocumentException;
 import com.documind.document.UploadOutcomeUnknownException;
+import jakarta.validation.Constraint;
+import jakarta.validation.ConstraintValidator;
+import jakarta.validation.ConstraintValidatorContext;
+import jakarta.validation.Payload;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -27,7 +42,9 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -180,6 +197,95 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.errorCode").value("UPLOAD_OUTCOME_UNKNOWN"));
     }
 
+    @Test
+    void authenticationExceptionIsRethrownForSpringSecurity() {
+        assertThatThrownBy(() -> mvc.perform(get("/test/auth-error")))
+                .rootCause()
+                .isInstanceOf(BadCredentialsException.class);
+    }
+
+    @Test
+    void globalObjectErrorAppearsInFieldErrors() throws Exception {
+        mvc.perform(post("/test/global-body")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"first\":\"same\",\"second\":\"same\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("globalBody"))
+                .andExpect(jsonPath("$.fieldErrors[0].message").value("Fields must differ"));
+    }
+
+    @Test
+    void handlerMethodParameterValidationReturnsFieldError() throws Exception {
+        mvc.perform(get("/test/page").param("page", "0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("page"));
+    }
+
+    @Test
+    void unmapped4xxMvcErrorFallsBackToMalformedRequest() throws Exception {
+        mvc.perform(get("/test/json-only").accept(MediaType.APPLICATION_XML))
+                .andExpect(status().isNotAcceptable())
+                .andExpect(jsonPath("$.errorCode").value("NOT_ACCEPTABLE"));
+
+        GlobalExceptionHandler handler = new GlobalExceptionHandler(new ProblemDetailFactory());
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/test/unmapped-4xx");
+        ResponseEntity<Object> response = handler.handleExceptionInternal(
+                new RuntimeException("unmapped"),
+                null,
+                new HttpHeaders(),
+                HttpStatus.PAYMENT_REQUIRED,
+                new ServletWebRequest(request));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.PAYMENT_REQUIRED);
+        ProblemDetail problem = (ProblemDetail) response.getBody();
+        assertThat(problem).isNotNull();
+        assertThat(problem.getProperties()).containsEntry("errorCode", "MALFORMED_REQUEST");
+    }
+
+    @Test
+    void internal5xxInHandleExceptionInternalReturnsGenericInternalError() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler(new ProblemDetailFactory());
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/test/internal");
+        ResponseEntity<Object> response = handler.handleExceptionInternal(
+                new RuntimeException("secret-db-details"),
+                null,
+                new HttpHeaders(),
+                HttpStatus.SERVICE_UNAVAILABLE,
+                new ServletWebRequest(request));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        ProblemDetail problem = (ProblemDetail) response.getBody();
+        assertThat(problem).isNotNull();
+        assertThat(problem.getProperties()).containsEntry("errorCode", "INTERNAL_ERROR");
+        assertThat(problem.getDetail()).isEqualTo(ErrorCode.INTERNAL_ERROR.defaultDetail());
+        assertThat(problem.getDetail()).doesNotContain("secret-db-details");
+    }
+
+    @Target(ElementType.TYPE)
+    @Retention(RetentionPolicy.RUNTIME)
+    @Constraint(validatedBy = FieldsMustDifferValidator.class)
+    public @interface FieldsMustDiffer {
+        String message() default "Fields must differ";
+        Class<?>[] groups() default {};
+        Class<? extends Payload>[] payload() default {};
+    }
+
+    public static class FieldsMustDifferValidator implements ConstraintValidator<FieldsMustDiffer, GlobalBody> {
+        public FieldsMustDifferValidator() {
+        }
+
+        @Override
+        public boolean isValid(GlobalBody value, ConstraintValidatorContext context) {
+            return value == null || !value.first().equals(value.second());
+        }
+    }
+
+    @FieldsMustDiffer
+    public record GlobalBody(String first, String second) {
+    }
+
     @RestController
     @RequestMapping("/test")
     static class TestController {
@@ -192,6 +298,26 @@ class GlobalExceptionHandlerTest {
         @PostMapping("/body")
         String body(@Valid @RequestBody Body body) {
             return "ok";
+        }
+
+        @PostMapping("/global-body")
+        String globalBody(@Valid @RequestBody GlobalBody globalBody) {
+            return "ok";
+        }
+
+        @GetMapping("/page")
+        String page(@RequestParam @Min(1) int page) {
+            return String.valueOf(page);
+        }
+
+        @GetMapping(value = "/json-only", produces = MediaType.APPLICATION_JSON_VALUE)
+        String jsonOnly() {
+            return "{}";
+        }
+
+        @GetMapping("/auth-error")
+        void authError() {
+            throw new BadCredentialsException("bad token");
         }
 
         @GetMapping("/api-exception")

@@ -14,7 +14,9 @@ import static org.mockito.Mockito.when;
 
 import com.documind.common.config.MdcTaskDecorator;
 import com.documind.common.web.TraceIdFilter;
+import com.documind.document.DocumentReprocessedEvent;
 import com.documind.document.DocumentStatus;
+import com.documind.document.DocumentUploadedEvent;
 import com.documind.ingestion.DocumentAttemptRepository.RecoveredDocument;
 import com.documind.ingestion.ProcessingRecoveryJob.RecoveryReport;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -112,5 +114,89 @@ class DocumentProcessingDispatcherTest {
         verify(attemptRepo, never()).findStaleUploaded(any(), anyInt());
         assertThat(meters.counter("documind.processing.requeued").count()).isEqualTo(2.0);
         assertThat(meters.counter("documind.processing.recovered_failed").count()).isEqualTo(1.0);
+    }
+
+    @Test
+    void eventListenersSubmitWithEventTraceIdAndRestoreCallerMdc() {
+        ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
+        DocumentProcessingService service = mock(DocumentProcessingService.class);
+        SimpleMeterRegistry meters = new SimpleMeterRegistry();
+        DocumentProcessingDispatcher dispatcher = new DocumentProcessingDispatcher(executor, service, meters);
+        AtomicReference<String> seenInWorker = new AtomicReference<>();
+
+        doAnswer(inv -> {
+            inv.<Runnable>getArgument(0).run();
+            return null;
+        }).when(executor).execute(any(Runnable.class));
+
+        UUID uploadedId = UUID.randomUUID();
+        UUID reprocessedId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+
+        doAnswer(inv -> {
+            seenInWorker.set(MDC.get(TraceIdFilter.MDC_KEY));
+            return null;
+        }).when(service).processDocument(uploadedId);
+
+        MDC.put(TraceIdFilter.MDC_KEY, "caller-trace");
+        try {
+            dispatcher.onDocumentUploaded(new DocumentUploadedEvent(uploadedId, userId, "upload-trace"));
+            assertThat(seenInWorker.get()).isEqualTo("upload-trace");
+            assertThat(MDC.get(TraceIdFilter.MDC_KEY)).isEqualTo("caller-trace");
+
+            doAnswer(inv -> {
+                seenInWorker.set(MDC.get(TraceIdFilter.MDC_KEY));
+                return null;
+            }).when(service).processDocument(reprocessedId);
+
+            dispatcher.onDocumentReprocessed(new DocumentReprocessedEvent(reprocessedId, userId, "reprocess-trace"));
+            assertThat(seenInWorker.get()).isEqualTo("reprocess-trace");
+            assertThat(MDC.get(TraceIdFilter.MDC_KEY)).isEqualTo("caller-trace");
+        } finally {
+            MDC.clear();
+        }
+    }
+
+    @Test
+    void catchesLeaseLostAndUnexpectedFailuresAndResolvesMissingTraceId() {
+        ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
+        DocumentProcessingService service = mock(DocumentProcessingService.class);
+        SimpleMeterRegistry meters = new SimpleMeterRegistry();
+        DocumentProcessingDispatcher dispatcher = new DocumentProcessingDispatcher(executor, service, meters);
+        UUID leaseDocId = UUID.randomUUID();
+        UUID boomDocId = UUID.randomUUID();
+        UUID generatedDocId = UUID.randomUUID();
+        AtomicReference<String> generatedTrace = new AtomicReference<>();
+
+        doAnswer(inv -> {
+            inv.<Runnable>getArgument(0).run();
+            return null;
+        }).when(executor).execute(any(Runnable.class));
+
+        doThrow(new LeaseLostException(leaseDocId, UUID.randomUUID())).when(service).processDocument(leaseDocId);
+        doThrow(new IllegalStateException("unexpected boom")).when(service).processDocument(boomDocId);
+        doAnswer(inv -> {
+            generatedTrace.set(MDC.get(TraceIdFilter.MDC_KEY));
+            return null;
+        }).when(service).processDocument(generatedDocId);
+
+        assertThat(dispatcher.submit(leaseDocId, "lease-trace")).isTrue();
+        assertThat(MDC.get(TraceIdFilter.MDC_KEY)).isNull();
+
+        assertThat(dispatcher.submit(boomDocId, "boom-trace")).isTrue();
+        assertThat(MDC.get(TraceIdFilter.MDC_KEY)).isNull();
+
+        MDC.put(TraceIdFilter.MDC_KEY, "from-mdc");
+        try {
+            assertThat(dispatcher.submit(generatedDocId, "   ")).isTrue();
+            assertThat(generatedTrace.get()).isEqualTo("from-mdc");
+            assertThat(MDC.get(TraceIdFilter.MDC_KEY)).isEqualTo("from-mdc");
+        } finally {
+            MDC.clear();
+        }
+
+        assertThat(dispatcher.submit(generatedDocId, null)).isTrue();
+        assertThat(generatedTrace.get()).matches("[0-9a-f]{16}");
+        assertThat(MDC.get(TraceIdFilter.MDC_KEY)).isNull();
     }
 }

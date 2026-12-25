@@ -117,4 +117,48 @@ class FileDeletionListenerTest {
         assertThat(meters.counter("documind.storage.orphans.delete_failed").count()).isEqualTo(1.0);
         assertThat(MDC.get(TraceIdFilter.MDC_KEY)).isNull();
     }
+
+    @Test
+    void stopsRetryingAndRestoresInterruptFlagWhenSleepIsInterrupted() {
+        when(fileStorage.deleteIfExists(KEY))
+                .thenThrow(new StorageException("locked", new RuntimeException("busy")));
+        FileDeletionListener interruptingListener = new FileDeletionListener(
+                fileStorage, Runnable::run, meters, FileDeletionListener.DEFAULT_RETRY_DELAYS,
+                delay -> {
+                    throw new InterruptedException("shutdown");
+                });
+
+        try {
+            interruptingListener.onDocumentDeleted(new DocumentDeletedEvent(DOC_ID, USER_ID, KEY, "trace-int"));
+
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            verify(fileStorage, times(1)).deleteIfExists(KEY);
+            assertThat(meters.counter("documind.storage.delete_retries").count()).isEqualTo(1.0);
+            assertThat(meters.counter("documind.storage.orphans.delete_failed").count()).isEqualTo(1.0);
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    void preservesCallerMdcAndGeneratesTraceIdWhenBlank() {
+        AtomicReference<String> seenTrace = new AtomicReference<>();
+        when(fileStorage.deleteIfExists(KEY)).thenAnswer(inv -> {
+            seenTrace.set(MDC.get(TraceIdFilter.MDC_KEY));
+            return true;
+        });
+
+        MDC.put(TraceIdFilter.MDC_KEY, "caller-trace");
+        try {
+            listener.onDocumentDeleted(new DocumentDeletedEvent(DOC_ID, USER_ID, KEY, "   "));
+            assertThat(seenTrace.get()).isEqualTo("caller-trace");
+            assertThat(MDC.get(TraceIdFilter.MDC_KEY)).isEqualTo("caller-trace");
+        } finally {
+            MDC.clear();
+        }
+
+        listener.onDocumentDeleted(new DocumentDeletedEvent(DOC_ID, USER_ID, KEY, null));
+        assertThat(seenTrace.get()).matches("[0-9a-f]{16}");
+        assertThat(MDC.get(TraceIdFilter.MDC_KEY)).isNull();
+    }
 }
