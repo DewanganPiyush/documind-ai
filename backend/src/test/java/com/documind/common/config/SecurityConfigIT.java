@@ -1,5 +1,6 @@
 package com.documind.common.config;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -8,12 +9,22 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.documind.support.AbstractIntegrationTest;
+import com.documind.support.TestUsers;
+import com.documind.support.TestUsers.LoggedInUser;
+import com.documind.user.UserRepository;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /** Actuator allowlist, Swagger availability and security headers (docs/architecture.md §2.5.2, §2.5.3). */
 @AutoConfigureMockMvc
@@ -21,6 +32,22 @@ class SecurityConfigIT extends AbstractIntegrationTest {
 
     @Autowired
     MockMvc mvc;
+
+    @Autowired
+    JsonMapper jsonMapper;
+
+    @Autowired
+    UserRepository users;
+
+    private final List<UUID> createdUserIds = new ArrayList<>();
+
+    @AfterEach
+    void tearDown() {
+        for (UUID userId : createdUserIds) {
+            users.deleteById(userId);
+        }
+        createdUserIds.clear();
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {"/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness"})
@@ -119,5 +146,65 @@ class SecurityConfigIT extends AbstractIntegrationTest {
         mvc.perform(get("/swagger-ui/index.html"))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("swagger-ui")));
+    }
+
+    @Test
+    void apiEndpointsCarryStrictSecurityHeadersAndTraceIdOn200And400And401And404() throws Exception {
+        LoggedInUser registered = registerTrackedUser();
+
+        // 200 OK
+        MvcResult ok = mvc.perform(get("/api/v1/users/me")
+                        .header("Authorization", registered.bearer()))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertApiSecurityHeaders(ok);
+
+        // 400 Bad Request
+        MvcResult badRequest = mvc.perform(get("/api/v1/documents")
+                        .param("page", "-1")
+                        .header("Authorization", registered.bearer()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                .andReturn();
+        assertApiSecurityHeadersAndMatchingErrorTraceId(badRequest);
+
+        // 401 Unauthorized
+        MvcResult unauthorized = mvc.perform(get("/api/v1/documents"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("AUTHENTICATION_REQUIRED"))
+                .andReturn();
+        assertApiSecurityHeadersAndMatchingErrorTraceId(unauthorized);
+
+        // 404 Not Found
+        MvcResult notFound = mvc.perform(get("/api/v1/documents/" + UUID.randomUUID())
+                        .header("Authorization", registered.bearer()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("NOT_FOUND"))
+                .andReturn();
+        assertApiSecurityHeadersAndMatchingErrorTraceId(notFound);
+    }
+
+    private LoggedInUser registerTrackedUser() throws Exception {
+        LoggedInUser user = new TestUsers(mvc, jsonMapper).registerAndLogin();
+        createdUserIds.add(UUID.fromString(user.id()));
+        return user;
+    }
+
+    private static String assertApiSecurityHeaders(MvcResult result) {
+        assertThat(result.getResponse().getHeader("Content-Security-Policy")).isEqualTo(SecurityConfig.API_CSP);
+        assertThat(result.getResponse().getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
+        assertThat(result.getResponse().getHeader("X-Frame-Options")).isEqualTo("DENY");
+        assertThat(result.getResponse().getHeader("Referrer-Policy")).isEqualTo("no-referrer");
+        assertThat(result.getResponse().getHeader("Permissions-Policy"))
+                .isEqualTo(SecurityConfig.PERMISSIONS_POLICY);
+        String traceId = result.getResponse().getHeader("X-Trace-Id");
+        assertThat(traceId).matches("^[0-9a-f]{16}$");
+        return traceId;
+    }
+
+    private void assertApiSecurityHeadersAndMatchingErrorTraceId(MvcResult result) throws Exception {
+        String traceHeader = assertApiSecurityHeaders(result);
+        JsonNode body = jsonMapper.readTree(result.getResponse().getContentAsString());
+        assertThat(body.get("traceId").asString()).isEqualTo(traceHeader);
     }
 }

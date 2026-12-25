@@ -8,6 +8,7 @@ import com.documind.common.security.ProblemDetailAuthenticationEntryPoint;
 import com.documind.user.UserRepository;
 import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
@@ -37,19 +38,17 @@ public class SecurityConfig {
     private static final String[] SWAGGER_PATHS =
             {"/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs", "/v3/api-docs/**"};
 
-    /** Swagger UI and the OpenAPI document. Only these paths get the looser CSP Swagger UI needs. */
+    /**
+     * Swagger UI and the OpenAPI document. Only registered when {@code springdoc.api-docs.enabled=true}, so only
+     * enabled Swagger endpoints receive the looser CSP Swagger UI needs. When disabled, these paths fall through
+     * to {@link #apiSecurityFilterChain}'s {@code denyAll()} with {@link #API_CSP} and {@code ProblemDetail}.
+     */
     @Bean
     @Order(1)
-    SecurityFilterChain swaggerSecurityFilterChain(HttpSecurity http,
-            @Value("${springdoc.api-docs.enabled:true}") boolean swaggerEnabled) throws Exception {
+    @ConditionalOnProperty(name = "springdoc.api-docs.enabled", havingValue = "true", matchIfMissing = true)
+    SecurityFilterChain swaggerSecurityFilterChain(HttpSecurity http) throws Exception {
         http.securityMatcher(SWAGGER_PATHS)
-                .authorizeHttpRequests(auth -> {
-                    if (swaggerEnabled) {
-                        auth.anyRequest().permitAll();
-                    } else {
-                        auth.anyRequest().denyAll();
-                    }
-                })
+                .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .headers(headers -> headers
@@ -66,7 +65,8 @@ public class SecurityConfig {
     SecurityFilterChain apiSecurityFilterChain(HttpSecurity http,
             ProblemDetailAuthenticationEntryPoint authenticationEntryPoint,
             ProblemDetailAccessDeniedHandler accessDeniedHandler,
-            JwtService jwtService, UserRepository users) throws Exception {
+            JwtService jwtService, UserRepository users,
+            @Value("${springdoc.api-docs.enabled:true}") boolean swaggerEnabled) throws Exception {
         // Created here, not as a @Component: Boot would also register a Filter bean as a plain servlet filter.
         // Placed before UsernamePasswordAuthenticationFilter, i.e. before AnonymousAuthenticationFilter and
         // ExceptionTranslationFilter, the usual slot for token filters.
@@ -82,7 +82,8 @@ public class SecurityConfig {
                         .referrerPolicy(r -> r.policy(ReferrerPolicy.NO_REFERRER))
                         .frameOptions(f -> f.deny())
                         .addHeaderWriter(new StaticHeadersWriter("Permissions-Policy", PERMISSIONS_POLICY)))
-                .authorizeHttpRequests(auth -> auth
+                .authorizeHttpRequests(auth -> {
+                    auth
                         // The container's ERROR dispatch to /error must not be blocked, otherwise an unexpected
                         // error of an anonymous request would turn into a misleading 401. Matching by dispatcher
                         // type (not by path) keeps a normal REQUEST to /error protected like any other path.
@@ -94,8 +95,12 @@ public class SecurityConfig {
                                 .hasRole("ADMIN")
                         .requestMatchers("/actuator", "/actuator/**").denyAll()
                         // Exactly POST /api/v1/auth/register and POST /api/v1/auth/login (method and path)
-                        .requestMatchers(AuthEndpoints.REGISTER, AuthEndpoints.LOGIN).permitAll()
-                        .anyRequest().authenticated())
+                        .requestMatchers(AuthEndpoints.REGISTER, AuthEndpoints.LOGIN).permitAll();
+                    if (!swaggerEnabled) {
+                        auth.requestMatchers(SWAGGER_PATHS).denyAll();
+                    }
+                    auth.anyRequest().authenticated();
+                })
                 .exceptionHandling(e -> e
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler));
