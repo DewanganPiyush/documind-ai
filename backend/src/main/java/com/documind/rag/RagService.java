@@ -80,16 +80,31 @@ public class RagService {
      * (optionally scoped to {@code scopeDocumentId}).
      */
     public RagAnswer answer(UUID userId, UUID scopeDocumentId, String question, List<ChatTurn> history) {
+        return executeWithTrace(userId, scopeDocumentId, question, history).answer();
+    }
+
+    /**
+     * Executes the full RAG pipeline and returns both the final {@link RagAnswer} and stage-level trace metadata
+     * (retrieved/qualifying chunk lists, canary-leak flag, and embed/search/LLM/total millisecond latencies).
+     */
+    public RagExecutionTrace executeWithTrace(
+            UUID userId, UUID scopeDocumentId, String question, List<ChatTurn> history) {
         Objects.requireNonNull(userId, "userId must not be null");
         if (question == null || question.isBlank()) {
             throw new IllegalArgumentException("question must not be null or blank");
         }
 
+        long totalStart = System.nanoTime();
+
         // 1. Query embedding
+        long embedStart = System.nanoTime();
         float[] queryVector = embedQuestion(question);
+        long embedLatencyMs = elapsedMillis(embedStart);
 
         // 2. Ownership-scoped, embedding-profile-filtered vector search
+        long searchStart = System.nanoTime();
         List<RetrievedChunk> retrieved = searchChunks(userId, scopeDocumentId, queryVector);
+        long searchLatencyMs = elapsedMillis(searchStart);
 
         // 3. Similarity threshold + top-K enforcement and retrieval gate
         double threshold = ragProperties.similarityThreshold();
@@ -102,7 +117,7 @@ public class RagService {
         if (qualifying.isEmpty()) {
             meterRegistry.counter(METRIC_ABSTENTIONS_RETRIEVAL).increment();
             meterRegistry.counter(METRIC_LLM_CALLS_AVOIDED).increment();
-            return new RagAnswer(
+            RagAnswer abstention = new RagAnswer(
                     CitationValidator.ABSTENTION_INSUFFICIENT_CONTEXT,
                     false,
                     List.of(),
@@ -110,19 +125,24 @@ public class RagService {
                     retrieved.size(),
                     0,
                     0);
+            return new RagExecutionTrace(
+                    abstention, retrieved, qualifying, false,
+                    embedLatencyMs, searchLatencyMs, 0L, elapsedMillis(totalStart));
         }
 
         // 4. Context budgeting + prompt assembly
         PromptBuilder.BuiltPrompt built = promptBuilder.build(qualifying, history, question);
 
         // 5. Single ChatModel call (no outer retry loop)
+        long llmStart = System.nanoTime();
         String rawResponse = callChatModel(built);
+        long llmLatencyMs = elapsedMillis(llmStart);
 
         // 6. Canary leak defense-in-depth (never log raw response or canary token)
         if (rawResponse != null && rawResponse.contains(ragProperties.canaryToken())) {
             log.warn("Suppressed model response containing internal prompt canary");
             meterRegistry.counter(METRIC_PROMPT_LEAK_DETECTED).increment();
-            return new RagAnswer(
+            RagAnswer suppressed = new RagAnswer(
                     CitationValidator.ABSTENTION_INSUFFICIENT_CONTEXT,
                     false,
                     List.of(),
@@ -130,6 +150,9 @@ public class RagService {
                     retrieved.size(),
                     qualifying.size(),
                     0);
+            return new RagExecutionTrace(
+                    suppressed, retrieved, qualifying, true,
+                    embedLatencyMs, searchLatencyMs, llmLatencyMs, elapsedMillis(totalStart));
         }
 
         // 7. Citation validation against the exact chunks actually included inside <context>
@@ -145,7 +168,7 @@ public class RagService {
             }
         }
 
-        return new RagAnswer(
+        RagAnswer answer = new RagAnswer(
                 validated.content(),
                 validated.answerFound(),
                 validated.sources(),
@@ -153,6 +176,13 @@ public class RagService {
                 retrieved.size(),
                 qualifying.size(),
                 validated.invalidCitationCount());
+        return new RagExecutionTrace(
+                answer, retrieved, qualifying, false,
+                embedLatencyMs, searchLatencyMs, llmLatencyMs, elapsedMillis(totalStart));
+    }
+
+    private static long elapsedMillis(long startNanos) {
+        return Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
     }
 
     private float[] embedQuestion(String question) {

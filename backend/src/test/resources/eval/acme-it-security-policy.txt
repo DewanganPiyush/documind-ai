@@ -1,0 +1,60 @@
+=== PAGE 1 ===
+Acme Corporation - IT Security Policy (Version 2.4)
+Scope and Governance
+
+This IT Security Policy defines mandatory technical and operational controls for protecting Acme Corporation systems, source code, customer data, and corporate identities. It applies to all employees, contractors, and privileged service accounts.
+
+The Chief Information Security Officer (CISO) owns this policy and coordinates annual reviews with Infrastructure Engineering, Legal, and Internal Audit. Exceptions require formal risk-acceptance sign-off valid for no more than twelve months.
+
+=== PAGE 2 ===
+Password and Authentication Standards
+
+All corporate account passwords must be at least 14 characters in length and unique to Acme Corporation. Employees are strongly encouraged to use random passphrases stored in the company-approved password manager.
+
+Multi-factor authentication (MFA) using a hardware security key or TOTP authenticator app is mandatory for single sign-on, email, cloud consoles, source control, and administrative interfaces. SMS-based codes are prohibited for privileged access.
+
+=== PAGE 3 ===
+Endpoint Encryption and Device Controls
+
+Every company-issued laptop must enable full-disk encryption using FileVault on macOS or BitLocker on Windows, verified continuously by endpoint management software.
+
+All corporate devices must enforce an automatic screen lock after 5 minutes of inactivity. Removable USB mass-storage devices are blocked by default to reduce malware and accidental data exfiltration risks.
+
+=== PAGE 4 ===
+Network Access and VPN Requirements
+
+Internal administrative panels, staging databases, and private Kubernetes dashboards are never exposed directly to the public internet. Remote access to internal services requires authenticating through the corporate WireGuard VPN.
+
+Employees working on public Wi-Fi networks in airports, hotels, or cafes must keep the VPN active whenever accessing corporate email, documentation, or engineering repositories.
+
+=== PAGE 5 ===
+Data Classification Tiers
+
+Acme Corporation classifies all information assets into four tiers: Public, Internal, Confidential, and Restricted. Each tier governs storage location, sharing permissions, encryption, and retention rules.
+
+Restricted data includes customer production databases, authentication secrets, cryptographic signing keys, and personally identifiable financial records. Restricted data may never be pasted into unapproved third-party tools or public chat channels.
+
+=== PAGE 6 ===
+Security Incident Reporting
+
+Any suspected phishing compromise, lost laptop, exposed API key, unauthorized data access, or malware infection must be reported immediately to security@acme-corp.example or posted in the #sec-incident channel.
+
+Employees must report suspected security incidents within 1 hour of discovery, even when full details are not yet confirmed. Early reporting enables rapid containment and limits potential customer impact.
+
+=== PAGE 7 ===
+Incident Severity SLAs and Post-Mortems
+
+The Security Operations team triages incidents using three primary response tiers:
+
+- SEV-1 Critical: containment within 2 hours; blameless post-mortem report completed within 5 business days.
+- SEV-2 High: containment within 8 hours; remediation summary completed within 10 business days.
+- SEV-3 Medium: containment within 48 hours; tracking tickets closed during the next sprint cycle.
+
+Post-mortem reports focus on systemic controls, automated detection improvements, and clear owner assignments rather than individual blame.
+
+=== PAGE 8 ===
+Approved Software and Shadow IT Prohibition
+
+All SaaS subscriptions, browser extensions, and desktop utilities used with company data must undergo Security review and appear on the Approved Software Registry before installation or use.
+
+Storing corporate files in personal cloud drives, forwarding work emails to personal accounts, or installing unapproved remote-access software is strictly prohibited and subject to disciplinary action.

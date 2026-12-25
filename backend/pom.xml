@@ -25,6 +25,8 @@
         <!-- The only library version not managed by a BOM -->
         <pdfbox.version>3.0.8</pdfbox.version>
         <extra-enforcer-rules.version>1.14.0</extra-enforcer-rules.version>
+        <failsafe.groups/>
+        <failsafe.excludedGroups>eval</failsafe.excludedGroups>
     </properties>
 
     <dependencyManagement>
@@ -191,6 +193,14 @@
                 </dependency>
             </dependencies>
         </profile>
+        <!-- Opt-in: real-provider RAG evaluation (mvn -Peval verify) -->
+        <profile>
+            <id>eval</id>
+            <properties>
+                <failsafe.groups>eval</failsafe.groups>
+                <failsafe.excludedGroups>__none__</failsafe.excludedGroups>
+            </properties>
+        </profile>
     </profiles>
 
     <build>
@@ -226,6 +236,8 @@
                 <artifactId>maven-failsafe-plugin</artifactId>
                 <configuration>
                     <argLine>-javaagent:${org.mockito:mockito-core:jar} -Xshare:off -Duser.timezone=UTC</argLine>
+                    <groups>${failsafe.groups}</groups>
+                    <excludedGroups>${failsafe.excludedGroups}</excludedGroups>
                 </configuration>
                 <executions>
                     <execution>
