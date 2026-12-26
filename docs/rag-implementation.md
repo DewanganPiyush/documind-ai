@@ -48,8 +48,8 @@ LIMIT  :topK;
 ```
 
 - `<=>` is pgvector's **cosine distance**. Similarity = 1 − distance, so 1.0 means the same direction and values near 0 mean unrelated.
-- **Defaults:** `top-k = 5`, `similarity-threshold = 0.55`. Both are configurable. The threshold depends on the embedding model, so **I'll tune it in Phase 3** against the demo PDF using related and unrelated questions, and record the observed scores in `docs/rag-implementation.md`.
-- **Index:** HNSW (`vector_cosine_ops`). It needs no training step (unlike IVFFlat), handles incremental inserts well, and gives good recall. *Caveat to know:* filtering happens after the approximate index scan, so a heavily filtered query (one user's chunks among many) could return fewer than K rows. **pgvector 1.0 turns iterative index scans on by default**, which keep scanning until enough rows pass the filter. I'll confirm the setting in Phase 2. For a single-document scope, the planner often picks the `document_id` B-tree and an exact sort instead, which is exact and fast at this scale.
+- **Defaults:** `top-k = 5`, `similarity-threshold = 0.55`. Both are configurable. The `0.30–0.80` retrieval threshold sweep and observed scores are recorded in [rag-evaluation.md](rag-evaluation.md).
+- **Index:** HNSW (`vector_cosine_ops`). It needs no training step (unlike IVFFlat), handles incremental inserts well, and gives good recall. *Caveat to know:* filtering happens after the approximate index scan, so a heavily filtered query (one user's chunks among many) could return fewer than K rows. **pgvector 1.0 turns iterative index scans on by default**, which keep scanning until enough rows pass the filter (verified via `EXPLAIN` in `VectorSearchRepositoryIT`; see [testing-strategy.md](testing-strategy.md)). For a single-document scope, the planner often picks the `document_id` B-tree and an exact sort instead, which is exact and fast at this scale.
 
 ### 4.3 Hallucination Controls
 
@@ -76,7 +76,7 @@ LIMIT  :topK;
 8. The frontend only shows a citation chip when the number exists in `sources`, as a second line of defence.
 
 > [!IMPORTANT]
-> **What citation validation proves, and what it doesn't.** It proves that the model only referenced sources that were really retrieved for this question. It does **not** prove that the cited chunk supports the sentence it's attached to: the model can cite `[2]` correctly and still misstate what chunk 2 says. Automatic claim-level checking (an NLI model or an LLM judge) is out of scope for v1. Instead, **citation support is measured in the evaluation** (§4.7), and the UI shows the cited snippet next to each answer so users can check it themselves. This limitation will be stated in the README.
+> **What citation validation proves, and what it doesn't.** It proves that the model only referenced sources that were really retrieved for this question. It does **not** prove that the cited chunk supports the sentence it's attached to: the model can cite `[2]` correctly and still misstate what chunk 2 says. Automatic claim-level checking (an NLI model or an LLM judge) is out of scope for v1. Instead, **citation support is measured in the evaluation** (§4.7), and the UI shows the cited snippet next to each answer so users can check it themselves. This limitation is documented in [rag-evaluation.md](rag-evaluation.md) and the README.
 
 ### 4.4 Conversation Memory
 
@@ -93,7 +93,7 @@ The last 4 messages are passed to the LLM, so follow-up wording ("what about int
 | Health | A custom Actuator `HealthIndicator` for the AI provider. |
 
 > [!WARNING]
-> **Ollama gotcha:** Ollama's default context window (`num_ctx`) is small. It will be set explicitly (e.g. 8192) so the retrieved context isn't silently cut off. That cutoff is a common cause of "the model ignored my context".
+> **Ollama gotcha:** Ollama's default context window (`num_ctx`) is small. It is set explicitly to `8192` in `application-chat-ollama.yml` so the retrieved context isn't silently cut off. That cutoff is a common cause of "the model ignored my context".
 
 ### 4.6 Embedding Compatibility Validation
 
@@ -207,6 +207,6 @@ Any change that affects compatibility (provider, model, revision, dimensions, a 
 - **Threshold sweep:** a retrieval-only pass (no LLM) records similarity scores and plots Recall@5 against the unrelated-retrieval rate for thresholds 0.30–0.80. This picks `RAG_SIMILARITY_THRESHOLD`.
 - It never runs in CI, because it needs a real model. The deterministic parts (citation validator, prompt builder, tenant isolation) are covered by the normal test suite.
 
-**Initial targets.** These are goals to measure against, **not claims**: Recall@5 ≥ 0.85, correctness ≥ 0.80, citation precision ≥ 0.90, citation support ≥ 0.90, invalid citations after validation = 0, abstention accuracy ≥ 0.85. Latency is reported without a target, because it depends on hardware. **Actual results** go into `docs/rag-evaluation.md` in Phase 3c and are re-run in Phase 6, with honest notes wherever a target is missed.
+**Initial targets.** These are goals to measure against, **not claims**: Recall@5 ≥ 0.85, correctness ≥ 0.80, citation precision ≥ 0.90, citation support ≥ 0.90, invalid citations after validation = 0, abstention accuracy ≥ 0.85. Latency is reported without a target, because it depends on hardware. **Measured baseline results** are recorded in [rag-evaluation.md](rag-evaluation.md), with honest notes on limitations and caveats.
 
 *An LLM-as-judge was rejected for v1:* it costs quota, adds the judge model's own bias, and isn't worth it for 30 items. It's listed as a future improvement.

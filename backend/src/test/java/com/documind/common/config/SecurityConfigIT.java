@@ -142,6 +142,66 @@ class SecurityConfigIT extends AbstractIntegrationTest {
     }
 
     @Test
+    void openApiDocumentMarksProtectedEndpointsWithBearerAuthAndKeepsRegisterAndLoginPublic() throws Exception {
+        String raw = mvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode root = jsonMapper.readTree(raw);
+
+        // No global security requirement that would mislabel public endpoints as authenticated.
+        assertThat(root.has("security")).isFalse();
+
+        JsonNode bearer = root.path("components").path("securitySchemes").path("bearerAuth");
+        assertThat(bearer.path("type").asString()).isEqualTo("http");
+        assertThat(bearer.path("scheme").asString()).isEqualTo("bearer");
+        assertThat(bearer.path("bearerFormat").asString()).isEqualTo("JWT");
+
+        JsonNode paths = root.path("paths");
+
+        // Public endpoints remain unauthenticated.
+        assertPublicOperation(paths, "/api/v1/auth/register", "post");
+        assertPublicOperation(paths, "/api/v1/auth/login", "post");
+
+        // Every protected API operation advertises bearerAuth.
+        assertProtectedOperation(paths, "/api/v1/auth/logout", "post");
+        assertProtectedOperation(paths, "/api/v1/users/me", "get");
+        assertProtectedOperation(paths, "/api/v1/users/me/password", "put");
+        assertProtectedOperation(paths, "/api/v1/documents/upload", "post");
+        assertProtectedOperation(paths, "/api/v1/documents", "get");
+        assertProtectedOperation(paths, "/api/v1/documents/{id}", "get");
+        assertProtectedOperation(paths, "/api/v1/documents/{id}/status", "get");
+        assertProtectedOperation(paths, "/api/v1/documents/{id}/reprocess", "post");
+        assertProtectedOperation(paths, "/api/v1/documents/{id}", "delete");
+        assertProtectedOperation(paths, "/api/v1/conversations", "post");
+        assertProtectedOperation(paths, "/api/v1/conversations", "get");
+        assertProtectedOperation(paths, "/api/v1/conversations/{id}", "get");
+        assertProtectedOperation(paths, "/api/v1/conversations/{id}/messages", "get");
+        assertProtectedOperation(paths, "/api/v1/conversations/{id}/messages", "post");
+        assertProtectedOperation(paths, "/api/v1/conversations/{id}", "delete");
+        assertProtectedOperation(paths, "/api/v1/dashboard/summary", "get");
+    }
+
+    private static void assertPublicOperation(JsonNode paths, String path, String method) {
+        JsonNode operation = paths.path(path).path(method);
+        assertThat(operation.isMissingNode()).as("%s %s should exist in OpenAPI spec", method, path).isFalse();
+        assertThat(operation.has("security"))
+                .as("%s %s must not declare a security requirement", method, path)
+                .isFalse();
+    }
+
+    private static void assertProtectedOperation(JsonNode paths, String path, String method) {
+        JsonNode operation = paths.path(path).path(method);
+        assertThat(operation.isMissingNode()).as("%s %s should exist in OpenAPI spec", method, path).isFalse();
+        JsonNode security = operation.path("security");
+        assertThat(security.isArray() && !security.isEmpty())
+                .as("%s %s must advertise bearerAuth", method, path)
+                .isTrue();
+        assertThat(security.get(0).path("bearerAuth").isArray())
+                .as("%s %s security entry must reference bearerAuth", method, path)
+                .isTrue();
+    }
+
+    @Test
     void swaggerUiIsReachable() throws Exception {
         mvc.perform(get("/swagger-ui/index.html"))
                 .andExpect(status().isOk())

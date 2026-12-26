@@ -45,11 +45,11 @@
 | GET | `/documents/{id}/status` | User | 200 | 404 |
 | POST | `/documents/{id}/reprocess` | User | 202 | 404, 409 `INVALID_DOCUMENT_STATE` |
 | DELETE | `/documents/{id}` | User | 204 | 404, 409 `DOCUMENT_BUSY` (while PROCESSING) |
-| POST | `/conversations` | User | 201 + `Location` | 400, 404 (document), 409 `DOCUMENT_NOT_READY` |
+| POST | `/conversations` | User | 201 + `Location` | 400, 404 (document), 409 `DOCUMENT_NOT_READY` / `DOCUMENT_REINDEX_REQUIRED` |
 | GET | `/conversations` | User | 200 (paged) | — |
 | GET | `/conversations/{id}` | User | 200 | 404 |
 | GET | `/conversations/{id}/messages` | User | 200 (paged, chronological) | 404 |
-| POST | `/conversations/{id}/messages` | User | 201 | 400, 404, 503 `AI_PROVIDER_UNAVAILABLE`, 504 `AI_PROVIDER_TIMEOUT` |
+| POST | `/conversations/{id}/messages` | User | 201 | 400, 404, 409 `DOCUMENT_NOT_READY` / `DOCUMENT_REINDEX_REQUIRED` / `CONVERSATION_CONFLICT`, 503 `AI_PROVIDER_UNAVAILABLE`, 504 `AI_PROVIDER_TIMEOUT` |
 | DELETE | `/conversations/{id}` | User | 204 | 404 |
 | GET | `/dashboard/summary` | User | 200 | — |
 | GET | `/actuator/health` | Public | 200 | — |
@@ -61,7 +61,8 @@
 - `POST /documents/upload`: new `503 UPLOAD_FAILED` (safe to retry) and `503 UPLOAD_OUTCOME_UNKNOWN` (check the documents list; a retry is still safe because of the duplicate check).
 - `DocumentSummary` / `DocumentDetail`: new `reindexRequired` (boolean). `DocumentDetail` also gets `processingAttempts` (int). `embeddingModel` is now a readable label for the document's embedding profile, e.g. `ollama/nomic-embed-text@sha256:<digest> (768d, doc-v1/query-v1)`.
 - `POST /documents/{id}/reprocess`: allowed for `FAILED`, **or** for `COMPLETED` with `reindexRequired=true`.
-- `POST /conversations/{id}/messages`: new `409 DOCUMENT_REINDEX_REQUIRED`. `sources` now lists only the chunks the answer validly cited, each keeping its original `index`.
+- `POST /conversations`: rejects documents with `reindexRequired=true` using `409 DOCUMENT_REINDEX_REQUIRED`.
+- `POST /conversations/{id}/messages`: new `409 DOCUMENT_REINDEX_REQUIRED` and `409 CONVERSATION_CONFLICT` (concurrent message submission). `sources` now lists only the chunks the answer validly cited, each keeping its original `index`.
 - Actuator: `/actuator/health/liveness` and `/readiness` are public. Any other `/actuator/**` path not in the table is denied.
 
 ### 6.3 Request / Response Examples
@@ -146,6 +147,6 @@ If no title is given, it's set from the first question (trimmed to 60 chars).
 ```json
 { "totalDocuments": 12, "completedDocuments": 9, "processingDocuments": 2, "failedDocuments": 1,
   "totalConversations": 7,
-  "recentConversations": [ { "id": "a91f...", "title": "Leave policy questions", "documentName": "employee-policy.pdf", "updatedAt": "..." } ] }
+  "recentConversations": [ { "id": "a91f...", "title": "Leave policy questions", "documentId": "c4d2...", "documentName": "employee-policy.pdf", "updatedAt": "..." } ] }
 ```
 `processingDocuments` counts both `UPLOADED` and `PROCESSING`.

@@ -3,12 +3,15 @@ package com.documind.ingestion;
 import com.documind.rag.EmbeddingProperties;
 import com.documind.rag.EmbeddingService;
 import com.documind.rag.PgVectorFormat;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -94,15 +97,27 @@ public class ChunkRepository {
             prepared.add(new ChunkWithVector(chunk, literal));
         }
 
-        jdbc.batchUpdate(INSERT_SQL, prepared, JDBC_BATCH_SIZE, (ps, item) -> {
-            ps.setObject(1, documentId);
-            ps.setInt(2, item.chunk().chunkIndex());
-            ps.setString(3, item.chunk().content());
-            ps.setInt(4, item.chunk().pageStart());
-            ps.setInt(5, item.chunk().pageEnd());
-            ps.setInt(6, item.chunk().charCount());
-            ps.setString(7, item.vectorLiteral());
-        });
+        for (int start = 0; start < prepared.size(); start += JDBC_BATCH_SIZE) {
+            List<ChunkWithVector> batch = prepared.subList(start, Math.min(start + JDBC_BATCH_SIZE, prepared.size()));
+            jdbc.batchUpdate(INSERT_SQL, new BatchPreparedStatementSetter() {
+                @Override
+                public void setValues(PreparedStatement ps, int i) throws SQLException {
+                    ChunkWithVector item = batch.get(i);
+                    ps.setObject(1, documentId);
+                    ps.setInt(2, item.chunk().chunkIndex());
+                    ps.setString(3, item.chunk().content());
+                    ps.setInt(4, item.chunk().pageStart());
+                    ps.setInt(5, item.chunk().pageEnd());
+                    ps.setInt(6, item.chunk().charCount());
+                    ps.setString(7, item.vectorLiteral());
+                }
+
+                @Override
+                public int getBatchSize() {
+                    return batch.size();
+                }
+            });
+        }
     }
 
     /** Deletes all stored chunks belonging to {@code documentId}. */

@@ -28,6 +28,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -271,7 +272,7 @@ class AuthControllerIT extends AbstractIntegrationTest {
             assertThat(failure.getResponse().getStatus()).isEqualTo(401);
             assertThat(failure.getResponse().getContentType()).startsWith(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
             Map<String, Object> body = new HashMap<>(jsonMapper.readValue(
-                    failure.getResponse().getContentAsString(), Map.class));
+                    failure.getResponse().getContentAsString(), new TypeReference<Map<String, Object>>() {}));
             assertThat(body).containsEntry("errorCode", "INVALID_CREDENTIALS");
             body.remove("traceId");
             body.remove("timestamp");
