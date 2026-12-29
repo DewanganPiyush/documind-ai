@@ -232,7 +232,7 @@ Automated tests never call paid AI APIs. Live real-browser Chrome CSP verificati
 ### 1. Clone the repository
 
 ```bash
-git clone <your-repo-url> documind-ai
+git clone https://github.com/DewanganPiyush/documind-ai.git
 cd documind-ai
 ```
 
@@ -312,14 +312,38 @@ docker compose down
 
 ### Local Development (Optional)
 
+Run PostgreSQL and Ollama in Docker while running Spring Boot and Vite directly on your machine:
+
 ```bash
-# Start database and Ollama only
+# Start database and Ollama only (stop Docker backend/frontend first if ports 8080/3000 are in use)
 docker compose up -d postgres ollama ollama-init
+```
 
-# Backend (http://localhost:8080) — export DB_PASSWORD and JWT_SECRET from .env
-cd backend && mvn spring-boot:run
+**Backend (`http://localhost:8080`)** — set `DB_PASSWORD` and `JWT_SECRET` to match your local `.env`, point `OLLAMA_BASE_URL` at `localhost`, and use a local writable `STORAGE_PATH` outside `/data/documents`:
 
-# Frontend (http://localhost:5173, proxies /api to :8080)
+```bash
+# Linux / macOS / Git Bash
+cd backend
+DB_PASSWORD="<your-db-password>" \
+JWT_SECRET="<your-jwt-secret>" \
+OLLAMA_BASE_URL="http://localhost:11434" \
+STORAGE_PATH="./data/documents" \
+mvn spring-boot:run
+```
+
+```powershell
+# Windows PowerShell
+Set-Location backend
+$env:DB_PASSWORD = "<your-db-password>"
+$env:JWT_SECRET = "<your-jwt-secret>"
+$env:OLLAMA_BASE_URL = "http://localhost:11434"
+$env:STORAGE_PATH = "$PWD\data\documents"
+mvn spring-boot:run
+```
+
+**Frontend (`http://localhost:5173`, proxies `/api` to `:8080`):**
+
+```bash
 cd frontend && npm ci && npm run dev
 ```
 
